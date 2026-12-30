@@ -11,9 +11,8 @@ Muse firmware for the round **Waveshare ESP32-S3-Touch-AMOLED-1.75C**, based on 
 > [!IMPORTANT]
 > **Back up the original firmware before you flash for the first time.** Flashing carries risk; see [Flash](#flash).
 >
-> The features below are already in use on the author's own 1.75C. This public copy was then merged with newer upstream
-> code and tidied up. The merged version compiles and passes its tests on a computer, but it hasn't been flashed to the
-> board again yet.
+> The features below are already in use on the author's own 1.75C. This public copy has since taken in newer upstream
+> code and some fixes. It compiles and passes its tests, but hasn't been flashed to that board again yet.
 
 [Changes from upstream](CHANGES.md) · [Syncing with upstream](SYNCING.md) · [Upstream README](../README.md)
 
@@ -23,68 +22,70 @@ Muse firmware for the round **Waveshare ESP32-S3-Touch-AMOLED-1.75C**, based on 
    board, use the official repository.
 2. **Use your own SDK token.** Get one at [gadgets.muse.ai](https://gadgets.muse.ai/settings/sdk-tokens), and read the
    [Gadget SDK Terms](https://gadgets.muse.ai/sdk-terms) before you use it. In short:
-   - it's for personal, non-commercial use, with your own Muse account only;
-   - don't publish or share the token, or any firmware image, build directory or NVS backup that contains it;
+   - it's for personal, non-commercial use;
+   - don't publish or share the token, or any firmware image, build directory or flash backup that contains it;
    - don't sell a device that holds a token, list one publicly or use one in a promotion;
+   - you may give a few devices to people you know, within the limits in section 2 of the terms. They pair with their
+     own Muse account, and you tell them first what the device does with their data;
    - don't suggest that Meta made or endorses the device.
 
    This is only a summary; the terms themselves apply.
-3. This repository contains source code only: no prebuilt firmware and no tokens.
+3. This project publishes no prebuilt firmware and no tokens. You build it yourself.
 
 ## What it adds
 
 | Feature | What it does |
 |---|---|
-| Automatic choice of Wi-Fi or phone | Uses Wi-Fi at home. Out of Wi-Fi range, or on Wi-Fi that can't reach Muse, a talk press goes through the Muse app on your phone over Bluetooth instead (the screen says "Via phone") |
-| Replies in Muse's own voice over Wi-Fi | Speaks the reply to a voice note in Muse's own voice, with captions alongside. If no speech is available, it shows the text only |
-| 24 px Simplified Chinese captions | Noto Sans SC (the same design as Source Han Sans), covering GB2312, levels 1 and 2 of China's Table of General Standard Chinese Characters, and some characters used in names |
-| Muse stays in place | With the larger Chinese font, Muse and the English captions stay where the official Wi-Fi build has them |
-| Gateway and DNS per network | On a Wi-Fi network you choose, routes the gadget through another router on the same LAN. Stored separately, so pairing again keeps it; clear it before you give the gadget away |
-| Phone setup comes first | When you start setup from the phone, background retries give way. If setup fails, the screen says why |
-| Wi-Fi switch | Changes on screen as soon as the tap lands, and no longer flips back by itself |
-| Voice notes handed to the phone | A note that couldn't be sent over Wi-Fi, and that Muse certainly didn't receive, is sent through the phone instead |
+| Automatic choice of Wi-Fi or phone | Uses Wi-Fi while Muse can be reached over it. When it can't, and your paired phone is connected over Bluetooth, a talk press goes through the Muse app instead (the screen says "Via phone") |
+| Replies in Muse's own voice over Wi-Fi | Speaks the reply to a voice note in Muse's own voice, with captions on the screen. If no speech comes, or it stops partway, you still get the full text |
+| 24 px Simplified Chinese captions | Noto Sans SC (the same design as Source Han Sans), covering all the hanzi of GB2312 and of levels 1 and 2 of China's Table of General Standard Chinese Characters, and some more used in names |
+| Same layout | With the larger Chinese font, the avatar and the English captions stay where the official Wi-Fi build has them |
+| Gateway and DNS per network | On a Wi-Fi network you choose, routes the gadget through another router on the same LAN. Stored separately, so pairing again keeps it |
+| Phone setup comes first | Once the gadget asks you to confirm setup from the phone, background retries wait until it's done. If it fails, the screen shows a message, with the reason where it's known |
+| Wi-Fi switch | Changes on screen as soon as the tap lands; the connection itself may take a little longer to close |
+| Voice notes handed to the phone | A note that Wi-Fi couldn't deliver goes through the phone instead, unless Muse may already have it. If the phone drops out partway, the note is kept for you to decide |
 | Network diagnostics | The serial commands `>net.check` and `>net.renew` |
 
 [CHANGES.md](CHANGES.md) goes through it file by file.
 
 **Where the voice comes from:**
 
-- Over Wi-Fi, the gadget fetches speech (MP3) from your own Muse and plays it. The official ESP32 firmware doesn't
-  include this at the moment. The official Linux SDK does, through the same endpoint (`LinkSession.stream_tts()`). With
-  no speech available, or with the speaker off, you get text only.
+- Over Wi-Fi, the gadget fetches speech (MP3) from your own Muse and plays it. The official 1.75C firmware doesn't turn
+  this on. The official Linux SDK uses the same endpoint (`LinkSession.stream_tts()`). With no speech available, or with
+  the speaker off, you get text only.
 - Over Bluetooth, the official app on your phone supplies the voice.
-- Upstream is discussing a move of the Linux SDK to a new speech endpoint
-  ([PR #879](https://github.com/meta/muse-gadget-sdk/pull/879), `POST /api/gadget/voice/speak`). Once that is merged,
-  this project has to follow; until then it stays with the current one.
+- Upstream is discussing a new speech endpoint for the Linux SDK
+  ([PR #879](https://github.com/meta/muse-gadget-sdk/pull/879), `POST /api/gadget/voice/speak`). If the current one is
+  ever retired, this project will have to move too.
 
 ## Status
 
-The features here are already in use on the author's own 1.75C, with the version before the merge. This public copy has
-the same features. It was then merged with newer upstream code, changes that were only for local use were left out, and
-a few things were fixed in review. The merged version compiles, fits its partition and passes the related tests on a
-computer, but **it hasn't been flashed to the board again yet**, so there is no release tag for now. If you flash it,
-please open an issue and say how it went.
+The features here are already in use on the author's own 1.75C. The public code has since taken in newer upstream code
+and some fixes, and **hasn't been flashed to that board again yet**, so there's no release tag for now. Each push is
+built and tested by [CI](https://github.com/teaguexiao/muse-gadget-waveshare-175c/actions/workflows/waveshare-175c.yml).
+If you flash it, please open an issue and say how it went.
 
-Used or tried on the author's 1.75C, with the version before the merge:
+Used or tried on the author's 1.75C, before that merge:
 
 - talking to Muse through the phone over Bluetooth, including with the phone locked;
 - talking to Muse after turning Wi-Fi off, and after turning it on again;
-- Chinese on the screen, and where Muse sits;
-- the Wi-Fi switch in Settings: 10 taps simulated by a program, each taking effect at once (not finger taps; for those,
-  see [Everyday use](#everyday-use));
 - on Wi-Fi that can't reach Muse, a talk press going through the phone and getting a spoken reply;
+- Chinese on the screen, including replies read as captions with the sound muted;
+- the avatar's position while idle, recording, sending and replying;
+- the Wi-Fi switch, with 10 taps simulated by a program (for finger taps, see [Everyday use](#everyday-use));
 - with the chosen gateway down, a message on the screen and no switch to the main router;
-- Muse's position while idle, recording, sending and replying;
-- 12 minutes of continuous use over Wi-Fi, with 19 voice notes and spoken replies, no gaps in the audio and no restarts;
-- replies shown as Chinese captions with the sound muted.
+- 12 minutes of continuous use over Wi-Fi: 19 voice notes with spoken replies, no gaps in the audio and no restarts.
 
-Covered by tests on a computer only, not checked on hardware:
+Tested on a computer only so far:
 
 - the chosen gateway surviving a new pairing, Reset pairing and forgetting the network;
 - phone setup coming first, and the messages when setup fails;
-- handing an already recorded note from Wi-Fi to the phone;
-- `>talk_first=phone` (phone first);
-- long-term use and battery life.
+- handing an already recorded note to the phone, and keeping one the phone may have only in part;
+- changing the gateway during setup or while connecting, and a damaged gateway setting;
+- speech that stops partway;
+- `>talk_first=phone` (phone first).
+
+Long-term stability and battery life haven't been measured.
 
 ## Known limitations
 
@@ -94,19 +95,19 @@ Covered by tests on a computer only, not checked on hardware:
 - No Opus. Voice over Bluetooth uses SBC or LC3.
 - The main screen is the official Wi-Fi build's, so it lacks the official Bluetooth build's Call button, Status page,
   personal avatar screen and **passcode lock**. If you need those, use the official firmware.
-- Only characters in the built-in Chinese font are shown. Characters used only in Traditional Chinese, and Korean,
-  appear as boxes.
-- Over Bluetooth you get either sound or captions, not both: in our test, a spoken reply showed no captions. Whether
-  captions appear with the sound muted hasn't been tested.
-- Over Wi-Fi there is a wait between releasing the button and hearing the reply. In 19 measured rounds the fastest was
-  3.3 seconds, the median 4.2 and the slowest 19; the other 18 were all within about 6 seconds.
-- Turning Wi-Fi off shows at once, but if a request is in progress the actual disconnection can take ten to twenty
-  seconds.
+- Characters that aren't in the built-in font appear as boxes. That includes most characters used only in Traditional
+  Chinese, and Korean.
+- Over Bluetooth, spoken replies showed no captions in our test. Whether captions appear with the sound muted hasn't
+  been tested.
+- Over Wi-Fi there is a wait between releasing the button and hearing the reply. In one test of 19 rounds it took 3.3
+  seconds at best, 4.2 typically (the median) and 19 at worst.
+- Turning Wi-Fi off shows at once, but a request in progress is finished first, so the actual disconnection can come
+  later.
 
 ## Build
 
-You need **ESP-IDF v6.0.3** on macOS or Linux. See
-[upstream's instructions](../esp32/README.md#1-install-esp-idf-v603) for the prerequisites; in brief:
+You need **ESP-IDF v6.0.3** on macOS or Linux, and a USB cable that carries data. First install the system packages
+listed in [upstream's instructions](../esp32/README.md#1-install-esp-idf-v603). Then:
 
 ```sh
 git clone -b v6.0.3 --recursive https://github.com/espressif/esp-idf.git ~/esp/esp-idf-v6.0.3
@@ -144,16 +145,20 @@ cd esp32
 **1. Back up the original firmware.** Always do this before the first flash. It reads the whole 32 MB:
 
 ```sh
-python tools/flash_backup.py waveshare-s3-175c --chip esp32s3 -p PORT -b 460800
+python tools/flash_backup.py waveshare-s3-175c --chip esp32s3 -p PORT -b 460800 0 0x2000000
 ```
+
+It prints the path of the file when it's done. **Before you go on, check that this file was read from this very board and
+is exactly 33,554,432 bytes.** If the tool says a backup already exists and you aren't sure where it came from, run it
+again with another name in place of `waveshare-s3-175c`.
 
 If reading stops partway with an error such as `Serial data stream stopped`, change `460800` to `115200` and try again.
 We saw this with one board and one Mac: reads at 460800 and 921600 both broke off, and only 115200 was reliable, taking
 about 47 minutes for the whole chip. The tool doesn't lower the speed by itself and can't resume, so a failed read
-starts over; it never leaves a partial backup behind. Writing at 460800 gave us no trouble.
+starts over. Writing at 460800 gave us no trouble.
 
-The backup goes to `~/.local/share/muse-gadgets/backups/`. It holds data specific to your board, and credentials if the
-board was ever paired, so don't share it.
+The backup goes to `~/.local/share/muse-gadgets/backups/`. It can hold an SDK token, Wi-Fi passwords and pairing
+credentials, so don't share it.
 
 **2. Write the firmware:**
 
@@ -161,13 +166,17 @@ board was ever paired, so don't share it.
 (cd build-175c && python -m esptool --chip esp32s3 -p PORT -b 460800 write-flash "@flash_args")
 ```
 
-Flashing keeps any existing pairing and Wi-Fi settings. If it can't connect, first close any program that is using the
+Updating from an earlier build of this project normally keeps the pairing and the Wi-Fi settings. Coming from the
+official Wi-Fi-only firmware, you need to pair again; from other firmware, don't count on anything being kept.
+
+If it can't connect, first close any program that is using the
 serial port. If that doesn't help, enter download mode by hand
 ([Waveshare's FAQ, in Chinese](https://docs.waveshare.net/ESP32-S3-Touch-AMOLED-1.75C/FAQ)):
 
 1. Cut the power completely: unplug USB, and if a battery is connected, power the board off too.
 2. Hold BOOT while you plug USB back in, then release it.
-3. The board doesn't leave download mode by itself after flashing: cut the power and turn it on again.
+3. The board doesn't leave download mode by itself after flashing: cut the power and turn it on again. The port may have
+   a new name afterwards.
 
 The board has only two buttons, both on its side: PWR above and BOOT below. There is no RESET button.
 
@@ -199,15 +208,17 @@ The board answers `@sdk_token ok` and restarts. The token is stored on the board
 3. When the gadget asks you to confirm, follow the instructions on its screen.
 4. Choose your Wi-Fi network in the app and enter the password. The gadget restarts when it's done.
 
-If you're coming from the official Wi-Fi-only firmware, the old pairing is removed and you need to pair once more.
+The gadget has no manufacturer verification, so the app can't prove which device it's talking to. Pair somewhere you
+trust, with the gadget in front of you, and confirm only a request you have just made yourself.
 
-Pairing involves no manufacturer verification and can't stop an active man-in-the-middle attack, so do it on a network
-you trust.
+If you change the SDK token on a paired gadget, use Reset pairing in Settings and pair again.
 
 ## Everyday use
 
-- **Talk:** hold the upper button, speak, and release to send.
-- **Lower button:** a short press turns the screen off or on; holding it for 1.5 seconds powers the gadget off.
+- **Talk:** hold the upper button, speak, and release to send. If the screen was off, the first press only wakes it:
+  press again and hold.
+- **Lower button:** a short press turns the screen off or on, two quick presses turn Bluetooth phone setup on or off,
+  and holding it for 1.5 seconds powers the gadget off.
 - **Change screens:** swipe left or right to move between the latest reply, the main screen and Settings.
 - **Volume:** drag up or down on Muse. Dragging to zero mutes the sound, and replies then appear as captions.
 - **The Wi-Fi switch in Settings:** its touch area is fairly small, so a finger sometimes needs a few tries. Aim for the
@@ -215,48 +226,87 @@ you trust.
 
 For more, see upstream's [guide to the buttons and gestures](../esp32/devices/guides/muse-waveshare-s3-175c.md).
 
-The top of the main screen shows which way your next message will go:
+The top of the main screen shows which way your next message is expected to go:
 
 | Label | Meaning |
 |---|---|
 | Ready | Over Wi-Fi |
-| Via phone | Over Bluetooth through your phone, which needs the Muse app installed and signed in |
+| Via phone | Over Bluetooth through your phone, which has to be paired and connected, with the Muse app signed in |
+
+**"MAY HAVE SENT - SEE SETTINGS":** the phone dropped out while a saved note was going through it. Look in the Muse app
+first. If the note isn't there, open **Settings > Unsent note** and choose **Send again**, or **Delete**. The gadget never
+sends it again by itself. It keeps only the latest such note, for up to 30 minutes, and a restart or new notes that need
+the memory remove it.
 
 To try the phone first, send `>talk_first=phone` over serial. `>talk_first=wifi` changes it back, and `>talk_first` on
 its own shows the current setting.
 
 ## Choose a gateway and DNS server
 
-Send these over serial. The addresses are examples; use your own network name and LAN addresses:
+You set these over serial, in the same monitor as the token. **Send one command at a time, and wait for the answer before
+the next.** The addresses are examples; use your own network name and LAN addresses.
+
+Set:
 
 ```text
 >wifi_route={"ssid":"MyWiFi","route":{"gateway":"192.0.2.2","dns":"192.0.2.2"}}
+```
+
+Show:
+
+```text
 >wifi_route={"ssid":"MyWiFi"}
+```
+
+Clear:
+
+```text
 >wifi_route={"ssid":"MyWiFi","route":{"type":"off"}}
 ```
 
-They set, show and clear the setting, in that order. `>wifi_routes` lists all of them, and `>wifi_routes=clear` clears
-them all at once. The gateway must be on the same subnet as the gadget, or it's ignored. If the gateway is down, the
-gadget keeps waiting for it and says so on the screen; it doesn't switch to the main router. This is only a LAN routing
-setting. It doesn't change the conditions for using Muse, so follow your local laws and Muse's terms.
+`>wifi_routes` lists all of them, and `>wifi_routes=clear` clears them all at once (it answers `@wifi_routes cleared`).
 
-**Clear these before you give away or lend the gadget.** They contain your Wi-Fi name and LAN addresses, and
-Reset pairing, unpairing and forgetting the network all leave them in place. Send `>wifi_routes=clear`, then use Reset
-pairing in Settings. To wipe everything properly, erase the whole chip with the `erase-flash` command above and flash
-again: an ordinary clear only marks data as deleted, so old contents can remain in flash. It's also the only one of
-these that removes the SDK token.
+| Answer | Meaning |
+|---|---|
+| `@wifi_route saved next_join` | Saved. The gadget isn't on that network now; it's used from the next connection |
+| `@wifi_route saved pending` | Saved, and about to take effect: the gadget reconnects, after setup from the phone if one is running |
+| `@wifi_route applied` | In effect. With `off_subnet` after it, the gateway isn't on this network, so it isn't used |
+| `@wifi_route error damaged` | The saved setting can't be read; see below |
 
-`>net.check` checks the current gateway and DNS server and whether Muse's servers can be reached.
+- The gateway must be on the same subnet as the gadget. If it isn't, the gadget uses the router's own gateway and DNS
+  server, from DHCP.
+- If the gateway is on the subnet but doesn't answer, the gadget stays with it and shows a message. It doesn't switch to
+  the main router.
+- "Gateway setting damaged" on the screen means the saved setting makes no sense. The gadget then won't join that network
+  (or any, if the whole list is damaged) rather than send your traffic the wrong way. Set the gateway again, or send `>wifi_routes=clear`, which removes the settings of every network.
+
+This is only a LAN routing setting. It doesn't change the conditions for using Muse, so follow your local laws and Muse's
+terms.
+
+`>net.check` shows the current address, gateway and DNS server, and tests whether the gateway and Muse's servers answer.
+`>net.renew` asks the router to renew the gadget's address. **Before you post this output or a log in an issue, take out
+your network name, IP addresses, device names and any tokens.**
+
+## Before you give the gadget to someone
+
+**Erase the whole chip, then flash again.** Reset pairing leaves the SDK token and the gateway settings in place, and data
+removed the ordinary way can still be read from the flash:
+
+```sh
+python -m esptool --chip esp32s3 -p PORT erase-flash
+```
+
+Then follow [Flash](#flash) from step 2.
 
 ## Go back to other firmware
 
 - **Official Muse firmware:** pick this board in the
   [official web flasher](https://meta.github.io/muse-gadget-sdk/), or build the upstream repository's `main` branch
-  yourself.
-- **The board as it was before you flashed it:** write your own backup back, from the `esp32` directory:
+  yourself. You may have to pair again.
+- **The board as it was before you flashed it:** write back the backup you made from this same board:
 
   ```sh
-  python -m esptool --chip esp32s3 -p PORT -b 460800 write-flash 0 BACKUP_FILE.bin
+  python -m esptool --chip esp32s3 -p PORT -b 460800 write-flash 0 "/full/path/to/BACKUP_FILE.bin"
   ```
 
 - **No backup? Waveshare's published factory firmware:** download a file with `FactoryOnly` in its name from the
@@ -267,14 +317,14 @@ these that removes the SDK token.
 
 ## Follow upstream
 
-`main` only mirrors upstream; all changes are in `waveshare-175c`. [SYNCING.md](SYNCING.md) describes how to sync.
+`main` is a copy of upstream as of the last sync; all changes are in `waveshare-175c`. [SYNCING.md](SYNCING.md) describes how to sync.
 
 ## License
 
 The code is provided under the [Apache License 2.0](../LICENSE), and copyright stays with the respective authors.
 Upstream files that were changed say so at the top and are listed in [CHANGES.md](CHANGES.md). Third-party content has
-its own licenses, listed in full in the [upstream README](../README.md#license); the official Jollybot avatar isn't
-covered by the Apache License.
+its own licenses: what comes from upstream is listed in the [upstream README](../README.md#license), and what this project
+adds in [CHANGES.md](CHANGES.md#third-party-content). The official Jollybot avatar isn't covered by the Apache License.
 
 The font added here, `muse_font_cjk_sc_24.c`, is a subset of Noto Sans SC Medium 2.004. It's copyright Adobe and
 provided under the SIL Open Font License 1.1; see

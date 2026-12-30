@@ -2,22 +2,24 @@
 
 Based on [meta/muse-gadget-sdk](https://github.com/meta/muse-gadget-sdk) at `78ae4c3d`.
 
-As section 4 of the Apache License 2.0 requires, every upstream file that was changed says
-"Modified for muse-gadget-waveshare-175c" at the top and is listed below. The one exception is a third party's license
+Section 4 of the Apache License 2.0 asks for a prominent notice in every file that was changed: here, each upstream file
+that was changed says "Modified for muse-gadget-waveshare-175c" at the top. This list goes further and names every file
+changed or added. The one exception is a third party's license
 file, `LICENSE-noto-cjk.txt`: only the list of files it covers, at its start, gained the new font's name. The text of
 the OFL and the copyright notice are untouched, so it doesn't carry our notice. New files are listed separately; those
 adapted from files already in this repository say "Adapted from" at the top. `LICENSE` and all existing copyright
 notices are unchanged.
 
-`.github/175c/check_notices.py` checks that no notice or list entry is missing, and CI runs it every time.
+`.github/175c/check_notices.py` checks that no such notice or list entry is missing. CI runs it after the build and the
+tests.
 
 A file can appear under more than one topic.
 
 ## 1. Gateway and DNS per network, and network diagnostics
 
-Every time the gadget gets or renews its address, the chosen gateway and DNS server are put back in place. The setting has a store of its own, `net_prefs`, apart from the pairing and the list of Wi-Fi networks, and only a clear command removes it. If the gateway is down the gadget says so but doesn't fall back to the one from DHCP. `>wifi_routes` lists every setting and `>wifi_routes=clear` clears them all. Also adds `>net.check` and `>net.renew`, and looks a name up again after a failed connection to Muse (certificate checks are unchanged).
+Every time the gadget gets or renews its address, the chosen gateway and DNS server are put back in place. The setting has a store of its own, `net_prefs`, apart from the pairing and the list of Wi-Fi networks, and only a clear command removes it. A change waits for a setup under way before the gadget reconnects with it, and a damaged setting stops only its own network. If the gateway is down the gadget says so but doesn't fall back to the one from DHCP. `>wifi_routes` lists every setting and `>wifi_routes=clear` clears them all. Also adds `>net.check` and `>net.renew`, and looks a name up again after a failed connection to Muse (certificate checks are unchanged).
 
-<details><summary>Changed files (23)</summary>
+<details><summary>Changed files (24)</summary>
 
 - `esp32/README.md`
 - `esp32/components/muse/muse_chat_session.cpp`
@@ -34,6 +36,7 @@ Every time the gadget gets or renews its address, the chosen gateway and DNS ser
 - `esp32/main/sdk_token_console.h`
 - `esp32/main/vm_api.c`
 - `esp32/main/wifi_mgr.c`
+- `esp32/main/wifi_mgr.h`
 - `esp32/tests/link_fakes/network_proxy_tls.h`
 - `esp32/tests/link_vm_api_harness.c`
 - `esp32/tests/owner_data_harness.c`
@@ -64,7 +67,7 @@ Every time the gadget gets or renews its address, the chosen gateway and DNS ser
 
 ## 2. Phone setup first, background retries give way
 
-Once the pairing prompt is up, token maintenance, lookups and reconnects don't start, and any that are running stop between two requests, never in the middle of one already sent. If setup is refused or fails, the screen says why and the phone's session ends, so you can try again at once. Actions on the gadget itself, such as the Wi-Fi switch, get the same priority.
+Once the pairing prompt is up, token maintenance, lookups and reconnects don't start, and any that are running stop between two requests, never in the middle of one already sent. If setup is refused or fails, the screen shows a message, with the reason where it's known, and you can try again from the app. Actions on the gadget itself, such as the Wi-Fi switch, get the same priority.
 
 <details><summary>Changed files (22)</summary>
 
@@ -155,21 +158,24 @@ Once the pairing prompt is up, token maintenance, lookups and reconnects don't s
 
 ## 5. Bluetooth through the phone, and choosing the route
 
-`CONFIG_MUSE_GADGET_BLE_ROUTE_WIFI_FIRST` uses Wi-Fi while Muse is really connected over it, and the phone otherwise. `>talk_first=` changes the order. A recording that couldn't be sent over Wi-Fi goes through the phone only when it's certain that Muse didn't receive it, and only once. `CONFIG_MUSE_CLASSIC_FACE` keeps the official Wi-Fi build's main screen.
+`CONFIG_MUSE_GADGET_BLE_ROUTE_WIFI_FIRST` uses Wi-Fi while Muse is really connected over it, and the phone otherwise. `>talk_first=` changes the order. A recording that couldn't be sent over Wi-Fi goes through the phone only when Muse can't already have it. If none of its audio reached the phone, it's tried again later; if some did, or its end can't be confirmed, it's never sent again by itself but kept under Settings > Unsent note. `CONFIG_MUSE_CLASSIC_FACE` keeps the official Wi-Fi build's main screen.
 
-<details><summary>Changed files (25)</summary>
+<details><summary>Changed files (28)</summary>
 
 - `esp32/README.md`
 - `esp32/components/muse/Kconfig`
 - `esp32/components/muse/muse_chat.h`
 - `esp32/components/muse/muse_chat_link.c`
 - `esp32/components/muse/muse_chat_session.cpp`
+- `esp32/components/muse/muse_settings_ui.c`
 - `esp32/components/muse/muse_ui.c`
 - `esp32/components/muse/muse_voice.c`
 - `esp32/components/muse/muse_voice.h`
 - `esp32/components/muse_gadget_ble/Kconfig`
 - `esp32/components/muse_gadget_ble/include/mg_route.h`
 - `esp32/components/muse_gadget_ble/include/mg_voice.h`
+- `esp32/components/muse_gadget_ble/mg_proto.c`
+- `esp32/components/muse_gadget_ble/mg_proto.h`
 - `esp32/components/muse_gadget_ble/mg_route.c`
 - `esp32/components/muse_gadget_ble/mg_voice.c`
 - `esp32/main/app.c`
@@ -195,7 +201,7 @@ Once the pairing prompt is up, token maintenance, lookups and reconnects don't s
 
 ## 6. Muse's own voice over Wi-Fi
 
-`CONFIG_MUSE_NATIVE_TTS`, off by default and on in the public 1.75C configuration. It makes the same request as `stream_tts()` in the official Linux SDK, with code adapted from [bowwow-muse-ai-stick](https://github.com/bowwowxx/bowwow-muse-ai-stick) (commit 4d6f01c, Apache-2.0). If no speech is available, only the text is shown.
+`CONFIG_MUSE_NATIVE_TTS`, off by default and on in the public 1.75C configuration. It uses the endpoint `stream_tts()` in the official Linux SDK uses, and tries the message under a second name if the first isn't found, with code adapted from [bowwow-muse-ai-stick](https://github.com/bowwowxx/bowwow-muse-ai-stick) (commit 4d6f01c, Apache-2.0). If no speech comes, or it stops for 20 seconds partway, the text is still shown in full.
 
 <details><summary>Changed files (4)</summary>
 
@@ -245,6 +251,6 @@ A change that was only ever used locally and isn't suitable for publishing:
 | Content | Source | License |
 |---|---|---|
 | `muse_font_cjk_sc_24.c` | Noto Sans SC Medium 2.004 from [Noto Sans CJK](https://github.com/notofonts/noto-cjk): a subset, converted to LVGL's format, with the line height set to 28 px | SIL OFL 1.1, see [LICENSE-noto-cjk.txt](../esp32/components/muse/fonts/LICENSE-noto-cjk.txt). Its copyright notice declares no Reserved Font Name |
-| The request for speech in `muse_chat_session.cpp` | [bowwow-muse-ai-stick](https://github.com/bowwowxx/bowwow-muse-ai-stick), commit 4d6f01c | Apache-2.0, the same as this repository's [LICENSE](../LICENSE). It has no NOTICE file |
+| The request for speech in `muse_chat_session.cpp` | [bowwow-muse-ai-stick](https://github.com/bowwowxx/bowwow-muse-ai-stick), commit 4d6f01c | Apache-2.0, the same as this repository's [LICENSE](../LICENSE). That commit has no NOTICE file at its top level |
 
 All other third-party content comes from upstream; see the [upstream README](../README.md#license).
