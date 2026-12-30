@@ -173,6 +173,9 @@ static unsigned s_edit_setup_gen, setup_gen;
 static int creds_saves, forgets;
 static bool gate_held;
 static bool app_setup_gate_try(void) { if (gate_busy || gate_held) return false; return gate_held = true; }
+static bool prompt_up;   /* the phone's pairing prompt, before any step of the setup holds the gate (app.c) */
+static bool app_rejoin_gate_try(void) { return !prompt_up && app_setup_gate_try(); }
+static void begins_joining(void);
 static void app_person_gate_done(void) {}
 static void app_setup_gate_give(void) { assert(gate_held); gate_held = false; }
 static unsigned app_setup_generation(void) { return setup_gen; }
@@ -195,28 +198,36 @@ typedef struct { uint32_t gateway, dns; } wifi_route_t;
 static bool s_route_pending = true, s_route_set, route_saves = true;
 static char s_route_ssid[33] = "Office";
 static wifi_route_t s_route_next;
-typedef struct { wifi_route_t set; bool off_subnet; } wifi_route_state_t;
+typedef enum { WIFI_ROUTE_USE_UNKNOWN, WIFI_ROUTE_USE_OLD, WIFI_ROUTE_USE_SAVED, WIFI_ROUTE_USE_OFF_SUBNET } wifi_route_use_t;
+typedef bool (*wifi_route_in_use_t)(const char *ssid);
 static wifi_route_t route_now, office_route;   /* the network in use's, as it was joined, and what is saved for Office */
-static bool said_in_use;
-static bool wifi_route_command(const char *ssid, const wifi_route_t *set, bool in_use) {
-    said_in_use = in_use;
+static bool said_in_use, route_unread;
+static void (*while_saving)(void);   /* another task's, once it's saved and before the answer */
+static bool wifi_route_command(const char *ssid, const wifi_route_t *set, wifi_route_in_use_t in_use) {
+    said_in_use = false;
     if (!set || !route_saves) return false;
     if (!strcmp(ssid, "Office")) office_route = *set;
+    if (while_saving) while_saving();
+    said_in_use = in_use(ssid);
     return true;
 }
-static bool wifi_route_applied(const char *ssid) {
-    return strcmp(ssid, "Office") || !memcmp(&route_now, &office_route, sizeof(route_now));
+static wifi_route_use_t wifi_route_use(const char *ssid) {
+    wifi_route_t none = {0};
+    return route_unread ? WIFI_ROUTE_USE_UNKNOWN
+           : !memcmp(&route_now, strcmp(ssid, "Office") ? &none : &office_route, sizeof(route_now)) ? WIFI_ROUTE_USE_SAVED
+           : WIFI_ROUTE_USE_OLD;
 }
 static char joining[33];
+static void begins_joining(void) { strcpy(joining, "Office"); }
 static bool wifi_mgr_joining(char *out, size_t cap) { snprintf(out, cap, "%s", joining); return joining[0]; }
 static bool wifi_mgr_take_route_damaged(void) { bool was = route_damage; route_damage = false; return was; }
 static int hints;
 static void muse_state_set_hint_for(const char *text, unsigned ms) { (void)ms; assert(strstr(text, "damaged")); hints++; }
 static int routes_cleared;
-static void wifi_route_get_state(wifi_route_state_t *st) { st->set = route_now; }
-static bool wifi_routes_command(bool clear, bool in_use) {
-    said_in_use = in_use; routes_cleared += clear;
+static bool wifi_routes_command(bool clear, wifi_route_in_use_t in_use) {
+    routes_cleared += clear;
     if (clear) office_route = (wifi_route_t){0};
+    said_in_use = clear && in_use("");
     return clear;
 }
 static void *s_keeper;
@@ -242,7 +253,11 @@ static void xTaskNotifyWait(int a, unsigned b, uint32_t *pending, int wait) {
 }
 ''' + constants + "\n".join(function_source(glue, f) for f in (
             "static bool seen_in_scan_locked(", "static void op_wifi_set(", "static void op_wifi_join(",
-            "static void op_wifi_forget(")) + function_source(glue, "static bool save_saved(") + function_source(glue, "static void save_proxy(") + function_source(glue, "bool muse_glue_wifi_route(") + function_source(glue, "bool muse_glue_wifi_routes(") + 'static const char *s_route_due;\n#define ROUTE_DAMAGED "Gateway setting damaged"\n' + function_source(glue, "static void follow_route(") + function_source(glue, "static void do_route(") + function_source(glue, "static void keeper_task(") + r'''
+            "static void op_wifi_forget(")) + function_source(glue, "static bool save_saved(") + function_source(glue, "static void save_proxy(") + function_source(glue, "bool muse_glue_wifi_route(") + function_source(glue, "bool muse_glue_wifi_routes(") + 'static const char *s_route_due;\nstatic char s_route_due_ssid[33];\nstatic bool s_route_in_use;\n#define ROUTE_DAMAGED "Gateway setting damaged"\n' + function_source(glue, "static bool route_in_use(") + function_source(glue, "static void follow_route(") + function_source(glue, "static void do_route(") + function_source(glue, "static void keeper_task(") + r'''
+static void run_from(uint32_t bits) {   /* with something asked for as it starts */
+    kicked = bits; ticks[1] = ticks[2] = ticks[0]; nticks = 3; apply_tick();
+    if (!setjmp(tick_end)) keeper_task(NULL);
+}
 static void run(void) {
     apply_tick();
     if (!setjmp(tick_end)) keeper_task(NULL);
@@ -497,7 +512,13 @@ int main(int argc, char **argv) {
         joining[0] = 0; connected = true;   // it had begun with the old one
         follow_route(&next);
         assert(disconnects == 1 && next == 0 && s_route_due);
-        connected = true; strcpy(ap_ssid, "Home");   // another network instead: nothing left to do here
+        connected = true; strcpy(ap_ssid, "Home");   // another network instead, by its own: that says nothing of Office
+        follow_route(&next);
+        assert(disconnects == 1 && s_route_due);
+        route_now.gateway = 3;   // nor is it left for Office's sake
+        follow_route(&next);
+        assert(disconnects == 1 && s_route_due);
+        strcpy(ap_ssid, "Office"); route_now = office_route;
         follow_route(&next);
         assert(disconnects == 1 && !s_route_due);
         break;
@@ -506,6 +527,31 @@ int main(int argc, char **argv) {
         for (int i = 0; i < 4; i++) ticks[i] = (tick_t){ .on = true, .saved = true, .connected = i == 2 };
         join_refused = true; nticks = 4; run();
         assert(joins == 3 && hints == 2);
+        break;
+    }
+    case 30: { // The pairing prompt is up and nothing holds the gate yet: the phone counts on this Wi-Fi.
+        connected = true; s_route_set = true; s_route_next.gateway = 7; prompt_up = true;
+        int64_t next = 99; do_route(&next);
+        for (int i = 0; i < 100; i++) follow_route(&next);
+        assert(said_in_use && !disconnects && connected && s_route_due);
+        s_proxy_pending = true; kicked = KEEP_PROXY;   // a proxy change rejoins too: it waits as well
+        for (int i = 0; i < 3; i++) ticks[i] = (tick_t){ .on = true, .saved = true, .connected = true };
+        nticks = 3; run();
+        assert(!disconnects && s_proxy_pending && !active_proxy.type);
+        prompt_up = false; at = 0; run_from(KEEP_PROXY);
+        assert(disconnects && !s_proxy_pending && active_proxy.type == 2 && !gate_held);
+        break;
+    }
+    case 31: { // Being joined from the very moment it's saved: said and seen to, not left for some later join.
+        s_route_set = true; s_route_next.gateway = 7; while_saving = begins_joining;
+        int64_t next = 99; do_route(&next);
+        assert(said_in_use && s_route_due);
+        break;
+    }
+    case 32: { // What's saved can't be read just now: no reason to leave the network, nor to say it's applied.
+        connected = true; s_route_set = true; s_route_next.gateway = 7; route_unread = true;
+        int64_t next = 99; do_route(&next); follow_route(&next);
+        assert(!disconnects && s_route_due);
         break;
     }
     default: return 2;
@@ -555,7 +601,7 @@ int main(int argc, char **argv) {
         self.run_case(26)
 
     def test_a_gateway_change_waits_for_a_setup_from_the_phone_or_a_join(self):
-        for case in (27, 28):
+        for case in (27, 28, 30, 31, 32):
             with self.subTest(case=case):
                 self.run_case(case)
 

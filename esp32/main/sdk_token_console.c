@@ -110,7 +110,7 @@ static bool route_command(const char *line) {
 #if CONFIG_MUSE_ENABLED
         if (!muse_glue_wifi_route(ssid->valuestring, object ? &route : NULL)) printf("@wifi_route error busy\n");
 #else
-        (void)wifi_route_command(ssid->valuestring, object ? &route : NULL, false);   // used from the next join
+        (void)wifi_route_command(ssid->valuestring, object ? &route : NULL, NULL);   // used from the next join
 #endif
     }
     cJSON_Delete(root);
@@ -148,7 +148,7 @@ static bool routes_command(const char *line) {
 #if CONFIG_MUSE_ENABLED
     if (!muse_glue_wifi_routes(clear)) printf("@wifi_routes error busy\n");
 #else
-    (void)wifi_routes_command(clear, false);   // the network in use follows at its next join
+    (void)wifi_routes_command(clear, NULL);   // the network in use follows at its next join
 #endif
     fflush(stdout);
     return true;

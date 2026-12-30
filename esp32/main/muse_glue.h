@@ -41,7 +41,7 @@ void muse_glue_setup_failed(const char *status, const char *reason);
 // The LED backend for Muse builds: Link's status, shown on the display.
 void muse_glue_led_state(led_state_t state);
 // Muse isn't reached and the network's own gateway is why (wifi_route_check()): says so on the display.
-void muse_glue_gateway_down(wifi_route_health_t health);
+void muse_glue_gateway_down(wifi_route_health_t health, uint32_t gateway);
 
 // Saves a gateway and DNS override for a network, or with NULL reports
 // it, on the keeper task, which prints the answer (wifi_route_command()) and

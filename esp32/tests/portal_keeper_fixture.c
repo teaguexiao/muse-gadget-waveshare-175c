@@ -98,6 +98,7 @@ static bool muse_settings_wifi_on(void) { return true; }
 static void app_ble_companion_set(bool on) { (void)on; }
 static unsigned app_setup_generation(void) { return 1; }
 static bool app_setup_gate_try(void) { return true; }
+static bool app_rejoin_gate_try(void) { return true; }
 static void app_setup_gate_give(void) {}
 static void app_wifi_set_credentials(const char *ssid, const char *pass, bool hidden) {
     (void)hidden;

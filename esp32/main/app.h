@@ -105,6 +105,9 @@ muse_portal_state_t app_portal_try_wifi(const char *ssid, const char *password, 
 // waits up to wait_ms (never from the NimBLE host); true once held.
 bool app_setup_gate_take(int wait_ms);
 bool app_setup_gate_try(void);
+// The same for a change that drops the Wi-Fi in use to join it again: not from the pairing prompt on either, when no
+// step of the setup holds the gate yet but the phone counts on that connection.
+bool app_rejoin_gate_try(void);
 void app_person_gate_done(void);
 void app_wifi_want(bool on);
 void app_setup_gate_give(void);

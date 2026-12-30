@@ -81,7 +81,8 @@ net_prefs_read_t net_prefs_get_route(const char *ssid, wifi_route_t *out) {
     *out = home ? s_saved_route : (wifi_route_t){0};
     return home ? s_route_read : NET_PREFS_OK;
 }
-void wifi_route_set_current(const wifi_route_t *route) { s_route = *route; }
+static char s_route_for[33];
+void wifi_route_set_current(const char *ssid, const wifi_route_t *route) { s_route = *route; snprintf(s_route_for, sizeof(s_route_for), "%s", ssid); }
 void wifi_route_init(void *netif) { (void)netif; }
 
 // ---- FreeRTOS: one task, no waiting -----------------------------------------
@@ -773,7 +774,8 @@ int main(int argc, char **argv) {
         add_ap("home", 6, -50, WIFI_AUTH_WPA2_PSK, "home-pass");
         add_ap("cafe", 1, -50, WIFI_AUTH_WPA2_PSK, "cafe-pass");
         CHECK(join("home", "home-pass") && s_route.gateway == 1 && s_route.dns == 2);
-        CHECK(join("cafe", "cafe-pass") && !wifi_route_is_set(&s_route));
+        CHECK(!strcmp(s_route_for, "home"));
+        CHECK(join("cafe", "cafe-pass") && !wifi_route_is_set(&s_route) && !strcmp(s_route_for, "cafe"));
         CHECK(join("home", "home-pass") && s_route.gateway == 1);
         // Saved while the join waited: this one has it, and whoever saves later sees the join.
         s_saves_after = 2;

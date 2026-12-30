@@ -746,7 +746,7 @@ static bool none_nearby_lately(void) {
 static void save_proxy(int64_t *next_try) {
     // s_proxy_pending owns these fields until the result is published.
     // The person's own change ends a Wi-Fi trial first, so a revert never
-    // undoes it (this runs outside the setup gate the trial's revert takes).
+    // undoes it.
     (void)wifi_known_trial_end();
     bool ok = wifi_known_set_proxy(s_proxy_ssid, &s_proxy_next);
     network_proxy_config_t check;
@@ -802,52 +802,61 @@ bool muse_glue_wifi_routes(bool clear) {
     return muse_glue_wifi_route("", clear ? &none : NULL);
 }
 
-void muse_glue_gateway_down(wifi_route_health_t health) {
-    wifi_route_state_t st;
-    wifi_route_get_state(&st);
-    esp_ip4_addr_t gw = {.addr = st.set.gateway};
+void muse_glue_gateway_down(wifi_route_health_t health, uint32_t gateway) {
+    esp_ip4_addr_t gw = {.addr = gateway};
     char text[96];
     snprintf(text, sizeof(text), health == WIFI_ROUTE_SILENT ? "No answer from " IPSTR
                                                               : "Wrong Wi-Fi for " IPSTR, IP2STR(&gw));
     muse_state_set_hint_for(text, 15000);   // never wakes a dark screen
 }
 
-static const char *s_route_due;   // the command whose change the network in use has yet to take, else NULL (keeper)
+static const char *s_route_due;            // the command whose change a network in use has yet to take, else NULL
+static char s_route_due_ssid[MUSE_SSID_MAX + 1];   // the network it was for; "": whichever is in use (every one's)
+static bool s_route_in_use;                // what route_in_use() last said. All the keeper's
+
+// The network joined or being joined. The join first: one that ends in
+// between is joined by the second look.
+static bool route_in_use(const char *ssid) {
+    char on[MUSE_SSID_MAX + 1];
+    s_route_in_use = (wifi_mgr_joining(on, sizeof(on)) || wifi_mgr_connected_ssid(on, sizeof(on)))
+                     && (!ssid[0] || !strcmp(on, ssid));
+    return s_route_in_use;
+}
 
 // Has the network in use take the override just saved for it: that takes a new
-// lease, so it's left and joined again, under the setup operation gate, so
-// never in the middle of a setup from the phone, which it would fail. A join
-// already under way may have started with the old one: seen once it's done.
+// lease, so it's left and joined again, never while the phone is setting the
+// gadget up, which that would fail. It's said to be applied once a lease of
+// that very network has it, whatever other networks were joined meanwhile.
 static void follow_route(int64_t *next_try) {
     static bool waiting;   // logged once per wait
     char on[MUSE_SSID_MAX + 1];
     if (!s_route_due || !wifi_mgr_connected_ssid(on, sizeof(on))) return;   // the next join has it
-    if (wifi_route_applied(on)) {
-        wifi_route_state_t now;
-        wifi_route_get_state(&now);
-        printf("@%s applied%s\n", s_route_due, now.off_subnet ? " off_subnet" : "");   // DHCP's are in use then
+    if (s_route_due_ssid[0] && strcmp(on, s_route_due_ssid)) return;
+    wifi_route_use_t use = wifi_route_use(on);
+    if (use == WIFI_ROUTE_USE_SAVED || use == WIFI_ROUTE_USE_OFF_SUBNET) {
+        printf("@%s applied%s\n", s_route_due, use == WIFI_ROUTE_USE_OFF_SUBNET ? " off_subnet" : "");
         fflush(stdout);
         s_route_due = NULL;
         waiting = false;
-    } else if (app_setup_gate_try()) {
+    } else if (use == WIFI_ROUTE_USE_OLD && app_rejoin_gate_try()) {
         wifi_mgr_disconnect();
         *next_try = 0;
         app_setup_gate_give();
         waiting = false;
-    } else if (!waiting) {
+    } else if (use == WIFI_ROUTE_USE_OLD && !waiting) {
         ESP_LOGI(TAG, "gateway setting: another setup operation is active; the change waits for it");
         waiting = true;
     }
 }
 
 static void do_route(int64_t *next_try) {
-    char on[MUSE_SSID_MAX + 1];
     bool all = !s_route_ssid[0];
-    bool in_use = (wifi_mgr_connected_ssid(on, sizeof(on)) || wifi_mgr_joining(on, sizeof(on)))
-                  && (all || !strcmp(on, s_route_ssid));
-    if (all ? wifi_routes_command(s_route_set, in_use)
-            : wifi_route_command(s_route_ssid, s_route_set ? &s_route_next : NULL, in_use)) {
-        if (in_use) s_route_due = all ? "wifi_routes" : "wifi_route";
+    s_route_in_use = false;
+    if ((all ? wifi_routes_command(s_route_set, route_in_use)
+             : wifi_route_command(s_route_ssid, s_route_set ? &s_route_next : NULL, route_in_use))
+        && s_route_in_use) {
+        s_route_due = all ? "wifi_routes" : "wifi_route";
+        strlcpy(s_route_due_ssid, s_route_ssid, sizeof(s_route_due_ssid));
     }
     portENTER_CRITICAL(&s_lock);
     s_route_pending = false;
@@ -895,7 +904,15 @@ static void keeper_task(void *arg) {
             backoff = RETRY_MIN_US;
             away_backoff = AWAY_MIN_US;
         }
-        if (pending & KEEP_PROXY) save_proxy(&next_try);
+        if (pending & KEEP_PROXY) {
+            // It rejoins the network in use, as a gateway change does.
+            if (app_rejoin_gate_try()) {
+                save_proxy(&next_try);
+                app_setup_gate_give();
+            } else {
+                retry |= KEEP_PROXY;
+            }
+        }
         if (pending & KEEP_ROUTE) do_route(&next_try);
         else follow_route(&next_try);
         if (pending & KEEP_RELOAD) {

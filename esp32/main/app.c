@@ -6699,6 +6699,13 @@ bool app_setup_gate_try(void) {
     return taken;
 }
 
+bool app_rejoin_gate_try(void) {
+    if (setup_goes_first() || !app_setup_gate_try()) return false;
+    if (!setup_goes_first()) return true;
+    operation_gate_give();   // the prompt came up just then
+    return false;
+}
+
 // Wi-Fi turned off or on by the person: off, a join under way ends now. Any task.
 void app_wifi_want(bool on) {
     atomic_store(&s_wifi_unwanted, !on);
@@ -8183,15 +8190,16 @@ void app_run(void) {
         bool stuck = wifi_mgr_is_connected() && !noise_ctrl_is_connected();
         if (!stuck) {
             s_route_check_due_us = esp_timer_get_time() + WIFI_ROUTE_CHECK_US;
-            if (wifi_route_health() != WIFI_ROUTE_OK && wifi_mgr_is_connected()) (void)wifi_route_check();
+            if (wifi_route_health() != WIFI_ROUTE_OK && wifi_mgr_is_connected()) (void)wifi_route_check(NULL, NULL);
         } else if (esp_timer_get_time() >= s_route_check_due_us) {
-            wifi_route_health_t was = wifi_route_health(), health = wifi_route_check();
+            wifi_route_health_t health;
+            uint32_t gateway;
+            bool news = wifi_route_check(&health, &gateway);
             s_route_check_due_us = esp_timer_get_time() + WIFI_ROUTE_CHECK_US;
 #if CONFIG_MUSE_ENABLED
-            if (health != was && health != WIFI_ROUTE_OK) muse_glue_gateway_down(health);
+            if (news && health != WIFI_ROUTE_OK) muse_glue_gateway_down(health, gateway);
 #else
-            (void)was;
-            (void)health;
+            (void)news;
 #endif
         }
 

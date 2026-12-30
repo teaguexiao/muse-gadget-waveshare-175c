@@ -111,7 +111,15 @@ const ip_addr_t *dns_getserver(u8_t i) { return &servers[i]; }
 void dns_setserver(u8_t i, const ip_addr_t *a) { servers[i].addr = a ? a->addr : 0; }
 void dns_clear_cache(void) { cache_clears++; }
 static bool lwip_up;
-esp_err_t esp_netif_tcpip_exec(esp_err_t (*fn)(void *), void *arg) { assert(lwip_up); return fn(arg); }
+/* What happens on lwIP's thread right after the nth call from now: another task's join, say. */
+static int after_calls;
+static void (*then)(void);
+esp_err_t esp_netif_tcpip_exec(esp_err_t (*fn)(void *), void *arg) {
+    assert(lwip_up);
+    esp_err_t err = fn(arg);
+    if (after_calls && !--after_calls) { void (*f)(void) = then; then = NULL; f(); }
+    return err;
+}
 /* dhcp_handle_ack() then dhcp_bind(): the same for a first lease, a renewal and a rejoin. */
 static void ack(void) {
     for (int i = 0; i < 2; i++) if (lease_dns[i]) servers[i].addr = ip(lease_dns[i]);
@@ -149,6 +157,8 @@ bool net_prefs_clear_routes(void) { cleared++; saved = (wifi_route_t){0}; return
 static int checks;
 static void net_check_start(void) { checks++; printf("@net.check started\n"); }
 @COMMANDS@
+static void join_home(void) { wifi_route_t none = {0}; wifi_route_set_current("Home", &none); ack(); }
+static wifi_route_health_t check(void) { wifi_route_health_t h; (void)wifi_route_check(&h, NULL); return h; }
 static bool uses(const char *gw, const char *dns, const char *dns2) {
     return sta.gw.addr == ip(gw) && servers[0].addr == ip(dns) && servers[1].addr == (dns2 ? ip(dns2) : 0);
 }
@@ -167,20 +177,26 @@ int main(int argc, char **argv) {
     wifi_route_init(&sta);
     assert(wifi_route_ready());
     /* No override: DHCP's, untouched. */
-    wifi_route_set_current(&none);
+    wifi_route_set_current("Office", &none);
     ack();
     assert(uses("198.51.100.1", "198.51.100.1", "198.51.100.3") && gw_calls == 0);
     /* A join with one: in place as the lease binds, the router's second server gone too. */
-    wifi_route_set_current(&ours);
+    wifi_route_set_current("Office", &ours);
     assert(cache_clears == 2);
     ack();
     assert(uses("198.51.100.201", "198.51.100.201", NULL) && gw_calls == 1);
-    saved = ours; assert(wifi_route_applied("Office"));
-    saved = none; assert(!wifi_route_applied("Office") && !wifi_route_applied("bad"));
+    saved = ours; assert(wifi_route_use("Office") == WIFI_ROUTE_USE_SAVED);
+    /* Another network that happens to have the same, or whose own can't be read, isn't Office's lease. */
+    assert(wifi_route_use("Home") == WIFI_ROUTE_USE_UNKNOWN && wifi_route_use("bad") == WIFI_ROUTE_USE_UNKNOWN);
+    saved = none; assert(wifi_route_use("Office") == WIFI_ROUTE_USE_OLD);
+    /* Made current, and no lease of it yet: the last one's is the old one's. */
+    wifi_route_set_current("Office", &none); assert(wifi_route_use("Office") == WIFI_ROUTE_USE_UNKNOWN);
+    ack(); assert(wifi_route_use("Office") == WIFI_ROUTE_USE_SAVED);
+    wifi_route_set_current("Office", &ours); ack(); gw_calls = 1;
     /* Renewals put DHCP's back each time; every one is overridden again. */
     for (int i = 0; i < 3; i++) assert(wifi_route_renew() && uses("198.51.100.201", "198.51.100.201", NULL));
     wifi_route_get_state(&st);
-    assert(st.leases == 5 && st.dhcp.gateway == ip("198.51.100.1") && st.dhcp.dns == ip("198.51.100.1") && !st.off_subnet);
+    assert(st.leases == 7 && !strcmp(st.ssid, "Office") && st.leased && st.dhcp.gateway == ip("198.51.100.1") && st.dhcp.dns == ip("198.51.100.1") && !st.off_subnet);
     /* DHCP already naming our gateway but another DNS: the DNS still goes back. */
     lease_gw = "198.51.100.201";
     assert(wifi_route_renew() && uses("198.51.100.201", "198.51.100.201", NULL));
@@ -191,37 +207,51 @@ int main(int argc, char **argv) {
     assert(tunnel.gw.addr == 0);
     /* One of the two alone leaves the other to DHCP. */
     wifi_route_t gw_only = {.gateway = ours.gateway}, dns_only = {.dns = ours.dns};
-    wifi_route_set_current(&gw_only); ack();
+    wifi_route_set_current("Office", &gw_only); ack();
     assert(uses("198.51.100.201", "198.51.100.1", "198.51.100.3"));
-    wifi_route_set_current(&dns_only); ack();
+    wifi_route_set_current("Office", &dns_only); ack();
     assert(uses("198.51.100.1", "198.51.100.201", NULL));
     /* On another subnet under the same name, a gateway that isn't there: DHCP's values, DNS included. */
-    wifi_route_set_current(&ours);
+    wifi_route_set_current("Office", &ours);
     lease_ip = "203.0.113.9"; lease_gw = "203.0.113.1"; lease_dns[0] = "203.0.113.1"; lease_dns[1] = NULL;
     ack();
     wifi_route_get_state(&st);
     assert(sta.gw.addr == ip("203.0.113.1") && servers[0].addr == ip("203.0.113.1") && st.off_subnet);
+    saved = ours; assert(wifi_route_use("Office") == WIFI_ROUTE_USE_OFF_SUBNET); saved = none;
     assert(!wifi_route_fits(&ours, ours.gateway, ip("255.255.255.0")));   /* itself */
     /* The next network without one gets DHCP's. */
     /* Its gateway down: said, and still the one in use, through every renewal, never the router's. */
-    lease_ip = "198.51.100.91"; wifi_route_set_current(&ours); ack();
-    assert(wifi_route_check() == WIFI_ROUTE_OK);
+    lease_ip = "198.51.100.91"; wifi_route_set_current("Office", &ours); ack();
+    assert(check() == WIFI_ROUTE_OK);
     gateway_up = false; g_log[0] = 0;
     /* A probe (>net.check) finds it down and leaves the news to the heartbeat's check. */
     wifi_route_get_state(&st);
     assert(wifi_route_probe(&st) == WIFI_ROUTE_SILENT && wifi_route_health() == WIFI_ROUTE_OK && !g_log[0]);
     /* Another network joined while it was asked: what it found is the last one's. */
     on_ping = ack;
-    assert(wifi_route_check() == WIFI_ROUTE_OK && wifi_route_health() == WIFI_ROUTE_OK);
-    on_ping = NULL; g_log[0] = 0;
-    assert(wifi_route_check() == WIFI_ROUTE_SILENT && wifi_route_health() == WIFI_ROUTE_SILENT);
+    wifi_route_health_t health;
+    uint32_t gateway;
+    assert(!wifi_route_check(&health, &gateway) && wifi_route_health() == WIFI_ROUTE_OK);
+    on_ping = NULL;
+    /* Or at any other moment of the check: never said of Home. */
+    for (int n = 1; n <= 3; n++) {
+        wifi_route_set_current("Office", &ours); ack();
+        after_calls = n; then = join_home;
+        (void)wifi_route_check(&health, &gateway);
+        if (then) join_home();
+        after_calls = 0; then = NULL;
+        assert(wifi_route_health() == WIFI_ROUTE_OK);
+    }
+    wifi_route_set_current("Office", &ours); ack(); g_log[0] = 0;
+    assert(wifi_route_check(&health, &gateway) && health == WIFI_ROUTE_SILENT && gateway == ours.gateway);
+    assert(wifi_route_health() == WIFI_ROUTE_SILENT && !wifi_route_check(&health, NULL));   /* news once */
     assert(strstr(g_log, "198.51.100.201 doesn't answer"));
     for (int i = 0; i < 3; i++) assert(wifi_route_renew() && uses("198.51.100.201", "198.51.100.201", NULL));
     gateway_up = true;
-    assert(wifi_route_check() == WIFI_ROUTE_OK && strstr(g_log, "answers"));
-    wifi_route_set_current(&none); ack();
+    assert(check() == WIFI_ROUTE_OK && strstr(g_log, "answers"));
+    wifi_route_set_current("Office", &none); ack();
     pings = 0;
-    assert(wifi_route_check() == WIFI_ROUTE_OK && !pings);   /* none set: nothing to ask */
+    assert(check() == WIFI_ROUTE_OK && !pings);   /* none set: nothing to ask */
     wifi_route_get_state(&st);
     assert(sta.gw.addr == ip("203.0.113.1") && !st.off_subnet);
     puts("PASS");

@@ -299,8 +299,8 @@ from the phone under way is over, and says `@wifi_route applied` (with
 `>wifi_routes` lists every network's, and `>wifi_routes=clear` removes them
 all. One that makes no sense answers `error damaged`, shows on the screen, and
 keeps its network from being joined until it's set again or cleared; the whole
-list damaged, every network. Nothing but a clear removes one: it's kept apart from the pairing and the
-saved networks, so pairing again, Reset pairing, forgetting the network or an
+list damaged, every network, and then only the clear writes over it. Nothing
+but a clear removes one: it's kept apart from the pairing and the saved networks, so pairing again, Reset pairing, forgetting the network or an
 update leaves it, and it can be set before the network is saved. Clear them
 before the gadget goes to someone else, since they name your networks (only
 erasing the whole flash removes every trace of them, and the SDK token). While

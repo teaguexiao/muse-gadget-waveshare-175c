@@ -768,7 +768,7 @@ bool wifi_mgr_connect(const char *ssid, const char *password, wifi_known_auth_t 
         s_last_join_failure = "";
         if (read == NET_PREFS_DAMAGED) atomic_store(&s_route_damaged, true);
         ESP_LOGE(TAG, "not joining %s: its gateway setting %s", ssid,
-                 read == NET_PREFS_DAMAGED ? "is damaged; set it again (>wifi_route=) or clear them all (>wifi_routes=clear)"
+                 read == NET_PREFS_DAMAGED ? "is damaged; set it again (>wifi_route=), or if that is refused, clear them all (>wifi_routes=clear)"
                                            : "couldn't be read this time");
         return false;
     }
@@ -897,7 +897,7 @@ bool wifi_mgr_connect(const char *ssid, const char *password, wifi_known_auth_t 
     portEXIT_CRITICAL(&s_join_lock);
     wifi_route_t latest;
     if (net_prefs_get_route(ssid, &latest) == NET_PREFS_OK) route = latest;
-    wifi_route_set_current(&route);
+    wifi_route_set_current(ssid, &route);
 
     s_retry = 0;
     atomic_store(&s_join_failure, (int)JOIN_FAILURE_UNKNOWN);

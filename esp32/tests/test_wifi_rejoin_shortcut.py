@@ -484,6 +484,14 @@ int main(int argc, char **argv) {
         assert(!background_gives_way());
         setup_hold_begin();
         assert(background_gives_way());   /* one running gives way from the prompt on, before provision_v2 */
+        operation_gate_give();
+        assert(!app_rejoin_gate_try() && !s_gate_held);   /* nor is the Wi-Fi in use dropped, with the gate free */
+        assert(app_setup_gate_try());   /* (a change of the person's that doesn't drop it isn't kept) */
+        operation_gate_give();
+        setup_hold_end(); assert(app_rejoin_gate_try() && s_gate_held); operation_gate_give();
+        setup_hold_begin();
+        assert(!background_gate_take(0, "x"));
+        setup_hold_end(); assert(background_gate_take(0, "x")); setup_hold_begin();
         s_session = 0;
         assert(!background_gives_way());
         s_session = 7;
@@ -537,7 +545,7 @@ static void xSemaphoreGive(SemaphoreHandle_t gate) { assert(gate == s_operation_
 """
         join = app[app.index("static int64_t s_none_nearby_us;"):app.index("// A network the phone set up")]
         join += "\n".join(function_source(app, f) for f in (
-            "bool app_setup_gate_try(", "void app_wifi_want(", "void app_person_gate_done("))
+            "bool app_setup_gate_try(", "bool app_rejoin_gate_try(", "void app_wifi_want(", "void app_person_gate_done("))
         cache = "\n".join(function_source(wifi, signature) for signature in (
             "static wifi_known_auth_t ap_kind(",
             "static bool ap_fits_join(", "static int cached_ap_locked(",
