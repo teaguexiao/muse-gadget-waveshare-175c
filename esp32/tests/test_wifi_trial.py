@@ -1,4 +1,5 @@
 # Copyright (c) Meta Platforms, Inc. and affiliates.
+# Modified for muse-gadget-waveshare-175c by teaguexiao; see .github/CHANGES.md.
 #
 # Licensed under the Apache License, Version 2.0 (the "License");
 # you may not use this file except in compliance with the License.
@@ -991,7 +992,7 @@ class WifiTrialTest(unittest.TestCase):
         app = APP.read_text()
         run = function_source(app, "void app_run(void) {")
         join = run.index('operation_gate_take(portMAX_DELAY, "boot Wi-Fi join")')
-        fetch = run.index('operation_gate_take(portMAX_DELAY, "boot VM connect")')
+        fetch = run.index('background_gate_take(portMAX_DELAY, "boot VM connect")')
         decided = run.find("wifi_trial_tick();", join)
         self.assertTrue(join < decided < fetch, "the trial's decision between the boot's join and its VM fetch")
         # A revert there leaves the network: no VM fetch offline after it.

@@ -1,4 +1,5 @@
 # Copyright (c) Meta Platforms, Inc. and affiliates.
+# Modified for muse-gadget-waveshare-175c by teaguexiao; see .github/CHANGES.md.
 #
 # Licensed under the Apache License, Version 2.0 (the "License");
 # you may not use this file except in compliance with the License.
@@ -181,6 +182,12 @@ static bool ensure_access_token_ready_with_gate_held(bool force, bool allow) {
 }
 static bool operation_gate_take(int wait, const char *why) { (void)wait; (void)why; return true; }
 static void operation_gate_give(void) {}
+/* Setup going first (app.c, run by test_wifi_rejoin_shortcut and link_token_refusal_harness). */
+__attribute__((unused)) static void setup_hold_begin(void) {}
+__attribute__((unused)) static void setup_hold_end(void) {}
+static __attribute__((unused)) bool background_gate_take(int wait, const char *why) { return operation_gate_take(wait, why); }
+static __attribute__((unused)) bool app_setup_gate_try(void) { return true; }
+static __attribute__((unused)) bool background_gives_way(void) { return false; }
 static int64_t esp_timer_get_time(void) { static int64_t t; return t += 3600LL * 1000 * 1000; }
 static int64_t jittered_us(int64_t us) { return us; }
 static void tunnel_netif_set_link(bool up) { (void)up; }

@@ -1,4 +1,5 @@
 # Copyright (c) Meta Platforms, Inc. and affiliates.
+# Modified for muse-gadget-waveshare-175c by teaguexiao; see .github/CHANGES.md.
 #
 # Licensed under the Apache License, Version 2.0 (the "License");
 # you may not use this file except in compliance with the License.
@@ -94,6 +95,9 @@ static void vTaskDelay(int ms) { s_now += ms * 1000LL; }
 /* The operation gate: held until the rejoin holding it has been told to stop
    s_gate_yields_after times (never, if that's negative). */
 typedef int *SemaphoreHandle_t;
+typedef int TickType_t;
+static void atomic_store_gives_way(bool on);
+static void xSemaphoreGive(SemaphoreHandle_t gate);
 #define pdTRUE 1
 #define pdFALSE 0
 static int s_gate_storage;
@@ -106,6 +110,11 @@ static atomic_int s_join_cancels;
 static atomic_bool s_boot_unpair_pending;   /* a boot's unpair that couldn't finish yet */
 static atomic_bool s_setup_reset_pending, s_unpair_pending, s_token_revoked_reset_pending;   /* resets queued */
 static atomic_bool s_background_join;
+static uint32_t s_session;   /* the phone's pairing session, 0: none */
+static uint32_t link_pairing_session_generation(void) { return s_session; }
+static int s_requests_left = -1;   /* what the background holder's request in flight takes, in 100 ms; -1: no such holder */
+static bool background_gives_way(void);
+static int s_holder_gave_way;
 static void wifi_mgr_cancel_join(void) {
     s_cancel_calls++;
     s_cancel_seen_set = s_cancel_seen_set || atomic_load(&s_join_cancels) > 0;
@@ -119,6 +128,12 @@ static int xSemaphoreTake(SemaphoreHandle_t gate, int ticks) {
     if (!s_gate_held) { s_gate_held = true; return pdTRUE; }
     if (ticks) s_gate_waits++;
     s_now += ticks * 1000LL;
+    /* The background holder's request ends; it starts no other while setup waits (vm_api_on_yield()). */
+    if (ticks && s_requests_left > 0 && !--s_requests_left && background_gives_way()) {
+        s_holder_gave_way++;
+        s_gate_held = false;
+        atomic_store_gives_way(false);
+    }
     return pdFALSE;
 }
 /* Setup cancelling the rejoin while it scans or joins. */
@@ -447,6 +462,58 @@ int main(int argc, char **argv) {
         assert(run(-60, true, -60, true) == APP_WIFI_BUSY);
         assert(s_scans == 0 && s_connects == 0);
         break;
+    case 28:   /* token upkeep has the gate, its request 14 s from timing out: setup waits it out and takes the gate */
+        assert(background_gate_take(0, "device token maintenance") && s_gate_held);
+        assert(!background_gives_way());   /* alone, it runs on */
+        s_requests_left = 140;
+        s_session = 7;
+        assert(provision_gate_take() && s_gate_held && s_holder_gave_way == 1);
+        assert(s_now == 14000 * 1000LL && atomic_load(&s_setup_has_gate) && !background_gives_way());
+        operation_gate_give();
+        assert(!s_gate_held && !atomic_load(&s_setup_has_gate));
+        assert(background_gate_take(0, "device token maintenance"));   /* the setup over: upkeep goes on */
+        break;
+    case 29:   /* from the prompt on nothing in the background starts, until the setup ends, its phone goes or it's left idle */
+        s_session = 7;
+        setup_hold_begin();
+        assert(!background_gate_take(0, "Muse VM connect") && !s_gate_held);
+        assert(provision_gate_take() && s_gate_waits == 0);   /* so the gate is setup's at once */
+        operation_gate_give();
+        setup_hold_end();
+        assert(background_gate_take(0, "Muse VM connect"));
+        assert(!background_gives_way());
+        setup_hold_begin();
+        assert(background_gives_way());   /* one running gives way from the prompt on, before provision_v2 */
+        s_session = 0;
+        assert(!background_gives_way());
+        s_session = 7;
+        s_now += SETUP_HOLD_S * 1000000LL;
+        assert(!background_gives_way());
+        break;
+    case 31:   /* a change made on the device (Wi-Fi off, a network): the background gives way, and starts nothing before it */
+        assert(background_gate_take(0, "Muse VM connect") && !background_gives_way());
+        assert(!app_setup_gate_try() && background_gives_way());
+        operation_gate_give();
+        assert(!background_gate_take(0, "device token maintenance") && !s_gate_held);
+        assert(app_setup_gate_try() && s_gate_held && !background_gives_way());
+        operation_gate_give();
+        assert(background_gate_take(0, "device token maintenance"));
+        assert(!app_setup_gate_try());
+        app_person_gate_done();   /* taken back (Wi-Fi on again): the background goes on */
+        assert(!background_gives_way());
+        /* Wi-Fi turned off as a join runs: it ends, and none starts until it's on. */
+        operation_gate_give();
+        atomic_store(&s_background_join, true);
+        app_wifi_want(false);
+        assert(s_cancel_calls == 1 && run(-60, true, -60, true) == APP_WIFI_BUSY && s_connects == 0);
+        app_wifi_want(true);
+        assert(run(-60, true, -60, true) == APP_WIFI_JOINED);
+        break;
+    case 30:   /* a request that never ends: refused after the wait, never two holders */
+        assert(background_gate_take(0, "Muse VM connect"));
+        assert(!provision_gate_take() && s_gate_held && !atomic_load(&s_setup_has_gate));
+        assert(s_now == PROVISION_GATE_REQUEST_WAIT_MS * 1000LL && atomic_load(&s_setup_waiting) == 0);
+        break;
     default: return 2;
     }
     return 0;
@@ -463,18 +530,25 @@ class WifiRejoinShortcut(unittest.TestCase):
         app = (ROOT / "main/app.c").read_text()
         wifi = (ROOT / "main/wifi_mgr.c").read_text()
         defines = "\n".join(re.findall(r"^#define WIFI_(?:JOIN_\w+|QUICK_MIN_RSSI|REJOIN_MS)\b.*$", app, re.M))
+        gate = app[app.index("static atomic_bool s_setup_has_gate;"):app.index("// Protected by the ownership-neutral operation gate for the whole attempt.")]
+        gate += """
+static void atomic_store_gives_way(bool on) { atomic_store(&s_gate_gives_way, on); }
+static void xSemaphoreGive(SemaphoreHandle_t gate) { assert(gate == s_operation_gate && s_gate_held); s_gate_held = false; }
+"""
         join = app[app.index("static int64_t s_none_nearby_us;"):app.index("// A network the phone set up")]
+        join += "\n".join(function_source(app, f) for f in (
+            "bool app_setup_gate_try(", "void app_wifi_want(", "void app_person_gate_done("))
         cache = "\n".join(function_source(wifi, signature) for signature in (
             "static wifi_known_auth_t ap_kind(",
             "static bool ap_fits_join(", "static int cached_ap_locked(",
             "static void cache_disconnect_rssi(", "bool wifi_mgr_has_cached_ap("))
         code = HARNESS.replace("@@WIFI_MGR@@", cache).replace(
-            "@@APP@@", defines + "\n" + join)
+            "@@APP@@", defines + "\n" + gate + join)
         source = out / "rejoin.c"
         source.write_text(code)
         cls.binary = out / "rejoin"
         command = [*shlex.split(os.environ.get("CC", "cc")), "-std=c11", "-Wall", "-Wextra", "-Werror",
-                   "-Wno-unused-function", "-I", str(ROOT / "main"), str(source), "-o", str(cls.binary)]
+                   "-Wno-unused-function", "-Wno-unused-parameter", "-I", str(ROOT / "main"), str(source), "-o", str(cls.binary)]
         compiled = subprocess.run(command, capture_output=True, text=True)
         if compiled.returncode:
             raise AssertionError(compiled.stdout + compiled.stderr)
@@ -518,6 +592,18 @@ class WifiRejoinShortcut(unittest.TestCase):
 
     def test_setup_gives_up_on_a_rejoin_that_never_lets_go(self):
         self.run_case(11)
+
+    def test_setup_takes_the_gate_from_token_upkeep(self):
+        self.run_case(28)
+
+    def test_nothing_in_the_background_starts_during_a_setup(self):
+        self.run_case(29)
+
+    def test_a_change_made_on_the_device_goes_before_the_background(self):
+        self.run_case(31)
+
+    def test_setup_gives_up_on_a_request_that_never_ends(self):
+        self.run_case(30)
 
     def test_setup_does_not_cancel_another_requests_join(self):
         self.run_case(12)

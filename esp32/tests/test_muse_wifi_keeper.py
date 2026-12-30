@@ -1,4 +1,5 @@
 # Copyright (c) Meta Platforms, Inc. and affiliates.
+# Modified for muse-gadget-waveshare-175c by teaguexiao; see .github/CHANGES.md.
 #
 # Licensed under the Apache License, Version 2.0 (the "License");
 # you may not use this file except in compliance with the License.
@@ -63,6 +64,7 @@ class MuseWifiKeeper(unittest.TestCase):
 #define KEEP_WIFI 16
 #define KEEP_PROXY 32
 #define KEEP_JOIN 64
+#define KEEP_ROUTE 128
 #define STACK_MONITOR_INIT 0
 #define BIT_CONNECTED 1
 #define BIT_GOT_IP 2
@@ -169,6 +171,7 @@ static unsigned s_edit_setup_gen, setup_gen;
 static int creds_saves, forgets;
 static bool gate_held;
 static bool app_setup_gate_try(void) { if (gate_busy || gate_held) return false; return gate_held = true; }
+static void app_person_gate_done(void) {}
 static void app_setup_gate_give(void) { assert(gate_held); gate_held = false; }
 static unsigned app_setup_generation(void) { return setup_gen; }
 static char stored[128];   /* what was written to the saved networks, in order */
@@ -185,6 +188,20 @@ static bool app_wifi_choose(const char *ssid) {
 static bool app_wifi_forget(const char *ssid) { (void)ssid; forgets++; return true; }
 static bool wifi_mgr_cached_scan_has(const char *ssid) { (void)ssid; return false; }
 static void stack_monitor_poll(stack_monitor_t *s) { (void)s; }
+/* A network's gateway override: saved and reported by wifi_route_command() (test_wifi_route). */
+typedef struct { uint32_t gateway, dns; } wifi_route_t;
+static bool s_route_pending = true, s_route_set, route_saves = true;
+static char s_route_ssid[33] = "Office";
+static wifi_route_t s_route_next;
+static bool wifi_route_command(const char *ssid, const wifi_route_t *set) { (void)ssid; return set && route_saves; }
+typedef struct { wifi_route_t set; } wifi_route_state_t;
+static wifi_route_t route_now;   /* the network in use's */
+static int routes_cleared;
+static void wifi_route_get_state(wifi_route_state_t *st) { st->set = route_now; }
+static bool wifi_route_is_set(const wifi_route_t *r) { return r->gateway || r->dns; }
+static bool wifi_routes_command(bool clear) { routes_cleared += clear; return clear; }
+static void *s_keeper;
+static bool wifi_mgr_connected_ssid(char *out, size_t cap) { (void)snprintf(out, cap, "%s", ap_ssid); return connected; }
 static void apply_tick(void) {
     tick_t *t = &ticks[at];
     wifi_on = t->on; s_ssid[0] = t->saved ? 's' : '\0';
@@ -206,7 +223,7 @@ static void xTaskNotifyWait(int a, unsigned b, uint32_t *pending, int wait) {
 }
 ''' + constants + "\n".join(function_source(glue, f) for f in (
             "static bool seen_in_scan_locked(", "static void op_wifi_set(", "static void op_wifi_join(",
-            "static void op_wifi_forget(")) + function_source(glue, "static bool save_saved(") + function_source(glue, "static void save_proxy(") + function_source(glue, "static void keeper_task(") + r'''
+            "static void op_wifi_forget(")) + function_source(glue, "static bool save_saved(") + function_source(glue, "static void save_proxy(") + function_source(glue, "bool muse_glue_wifi_route(") + function_source(glue, "bool muse_glue_wifi_routes(") + function_source(glue, "static void do_route(") + function_source(glue, "static void keeper_task(") + r'''
 static void run(void) {
     apply_tick();
     if (!setjmp(tick_end)) keeper_task(NULL);
@@ -406,6 +423,37 @@ int main(int argc, char **argv) {
         assert(!strcmp(stored, "set Cafe cafe-pass;choose Office;") && s_chosen);
         break;
     }
+    case 23: { // A saved override rejoins the network in use, whose next lease gets it.
+        connected = true; s_route_set = true;
+        int64_t next = 99; do_route(&next);
+        assert(disconnects == 1 && next == 0 && !s_route_pending);
+        break;
+    }
+    case 24: { // A report, a failed save and another network's leave the connection alone.
+        connected = true;
+        int64_t next = 99; do_route(&next);
+        s_route_set = true; route_saves = false; do_route(&next);
+        route_saves = true; strcpy(ap_ssid, "Home"); do_route(&next);
+        assert(disconnects == 0 && next == 99 && !s_route_pending);
+        break;
+    }
+    case 25: { // Every override cleared at once: the network in use rejoins only if it had one.
+        s_route_pending = false; s_keeper = &s_keeper; connected = true;
+        assert(muse_glue_wifi_routes(true) && s_route_pending && !muse_glue_wifi_routes(false));   // one at a time
+        int64_t next = 99; do_route(&next);
+        assert(routes_cleared == 1 && !disconnects && next == 99 && !s_route_pending);
+        route_now.gateway = 1;
+        assert(muse_glue_wifi_routes(false)); do_route(&next);   // a list changes nothing
+        assert(routes_cleared == 1 && !disconnects);
+        assert(muse_glue_wifi_routes(true)); do_route(&next);
+        assert(routes_cleared == 2 && disconnects == 1 && next == 0);
+        break;
+    }
+    case 26: { // SAFE mode has no keeper: refused, and not left pending for good.
+        s_route_pending = false; s_keeper = NULL;
+        assert(!muse_glue_wifi_route("Office", NULL) && !muse_glue_wifi_routes(true) && !s_route_pending);
+        break;
+    }
     default: return 2;
     }
     return 0;
@@ -439,6 +487,18 @@ int main(int argc, char **argv) {
 
     def test_on_rejoins_and_next_off_cancels_again(self):
         self.run_case(4)
+
+    def test_a_saved_gateway_rejoins_its_network(self):
+        self.run_case(23)
+
+    def test_other_gateway_commands_keep_the_connection(self):
+        self.run_case(24)
+
+    def test_every_gateway_cleared_at_once(self):
+        self.run_case(25)
+
+    def test_gateway_commands_without_a_keeper_are_refused(self):
+        self.run_case(26)
 
     def test_connected_on_is_unchanged(self):
         self.run_case(5)

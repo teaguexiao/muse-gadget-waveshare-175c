@@ -1,5 +1,6 @@
 /*
  * Copyright (c) Meta Platforms, Inc. and affiliates.
+ * Modified for muse-gadget-waveshare-175c by teaguexiao; see .github/CHANGES.md.
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -90,6 +91,11 @@ void vTaskDelay(int ticks) {
     g_now_us += (int64_t)ticks * 1000;
 }
 
+static int g_dns_forgets;   // network_proxy_dns_forget() calls
+void network_proxy_dns_forget(void) {
+    g_dns_forgets++;
+}
+
 uint32_t esp_random(void) {
     return g_random;
 }
@@ -136,7 +142,9 @@ static void fake_reset(void) {
     g_delay_count = 0;
     g_random = 0;
     memset(g_timeouts_ms, 0, sizeof(g_timeouts_ms));
+    g_dns_forgets = 0;
     vm_api_budget_end();
+    vm_api_on_yield(NULL);
 }
 
 esp_err_t esp_http_client_get_url(esp_http_client_handle_t client, char *url, int len) {
@@ -1698,7 +1706,93 @@ static void test_find_helpers_handle_empty_inputs(void) {
         printf("ok %s\n", #fn); \
     } while (0)
 
+static int64_t g_setup_at_us;   // a setup from the phone waits from then on
+static bool setup_waits(void) {
+    return g_now_us >= g_setup_at_us;
+}
+
+// Setup from the phone needs the gate (vm_api_on_yield()): no request starts,
+// a wait between attempts ends at once, and one already out is waited for,
+// with its answer kept, so no token is ever left half refreshed.
+static void test_calls_give_way_to_setup(void) {
+    static const char ok[] = "{\"vm_list\":[{\"vm_ws_url\":\"wss://ok\",\"vm_auth_token\":\"tok\"}]}";
+    static const char pair[] = "{\"access_token\":\"new-a\",\"refresh_token\":\"new-r\"}";
+    vm_info_t vms[VM_API_MAX_VMS] = {0};
+
+    // Already waiting: nothing goes out.
+    vm_api_on_yield(setup_waits);
+    g_setup_at_us = g_now_us;
+    fake_queue_response(200, ok);
+    int count = vm_api_fetch_vms("access", vms, VM_API_MAX_VMS);
+    CHECK(count == VM_API_ERR_FAILED && g_request_count == 0, "count=%d requests=%d", count, g_request_count);
+
+    // It comes 200 ms into the wait after a failed connection: over within 100 ms more.
+    fake_reset();
+    vm_api_on_yield(setup_waits);
+    fake_queue_connect_failure();
+    fake_queue_response(200, ok);
+    int64_t start = g_now_us;
+    g_setup_at_us = start + 200 * 1000;
+    count = vm_api_fetch_vms("access", vms, VM_API_MAX_VMS);
+    CHECK(count == VM_API_ERR_FAILED && g_request_count == 1, "count=%d requests=%d", count, g_request_count);
+    CHECK(g_now_us - start <= 300 * 1000, "kept the gate %lld ms", (long long)((g_now_us - start) / 1000));
+
+    // It comes while a refresh is out: the tokens issued are kept.
+    fake_reset();
+    vm_api_on_yield(setup_waits);
+    fake_queue_response(200, pair);
+    g_responses[g_response_count - 1].stall_ms = 1000;
+    g_setup_at_us = g_now_us + 500 * 1000;
+    vm_device_tokens_t tokens = {0};
+    vm_token_refresh_method_t method = VM_TOKEN_REFRESH_NONE;
+    int rc = vm_api_refresh_device_token(NULL, "refresh", "gadget-000001", &tokens, &method);
+    CHECK(rc == 0 && tokens.access_token && !strcmp(tokens.access_token, "new-a")
+          && tokens.refresh_token && !strcmp(tokens.refresh_token, "new-r"), "a refresh cut short: rc=%d", rc);
+    vm_device_tokens_free(&tokens);
+
+    // Given way, a refresh says it failed, never that the token was refused.
+    fake_reset();
+    vm_api_on_yield(setup_waits);
+    g_setup_at_us = g_now_us;
+    rc = vm_api_refresh_device_token("access", "refresh", "gadget-000001", &tokens, &method);
+    CHECK(rc == VM_API_ERR_FAILED && g_request_count == 0, "rc=%d requests=%d", rc, g_request_count);
+    expect_empty_tokens(&tokens);
+
+    // No setup: the attempts and waits are as ever.
+    fake_reset();
+    vm_api_on_yield(setup_waits);
+    g_setup_at_us = INT64_MAX;
+    fake_queue_connect_failure();
+    fake_queue_response(200, ok);
+    start = g_now_us;
+    count = vm_api_fetch_vms("access", vms, VM_API_MAX_VMS);
+    CHECK(count == 1 && g_request_count == 2 && g_now_us - start == 500 * 1000, "count=%d requests=%d", count, g_request_count);
+    vm_list_free(vms, count);
+}
+
+// A server not reached (or one with the wrong certificate, which ESP-IDF
+// fails the same way) is looked up again before the next attempt, not dialled
+// at the address kept; one that answered, whatever it said, isn't.
+static void test_an_unreached_server_is_looked_up_again(void) {
+    static const char ok[] = "{\"vm_list\":[{\"vm_ws_url\":\"wss://ok\",\"vm_auth_token\":\"tok\"}]}";
+    vm_info_t vms[VM_API_MAX_VMS] = {0};
+    fake_queue_connect_failure();
+    fake_queue_response(200, ok);
+    int count = vm_api_fetch_vms("access", vms, VM_API_MAX_VMS);
+    CHECK(count == 1 && g_dns_forgets == 1, "count=%d forgets=%d", count, g_dns_forgets);
+    vm_list_free(vms, count);
+
+    fake_reset();
+    fake_queue_response(503, "");
+    fake_queue_response(200, ok);
+    count = vm_api_fetch_vms("access", vms, VM_API_MAX_VMS);
+    CHECK(count == 1 && g_dns_forgets == 0, "count=%d forgets=%d", count, g_dns_forgets);
+    vm_list_free(vms, count);
+}
+
 int main(void) {
+    RUN_TEST(test_calls_give_way_to_setup);
+    RUN_TEST(test_an_unreached_server_is_looked_up_again);
     RUN_TEST(test_mint_success_uses_headers_and_escaped_body);
     RUN_TEST(test_answers_are_reported_as_their_status_comes_in);
     RUN_TEST(test_mint_bad_inputs_do_not_send_http);

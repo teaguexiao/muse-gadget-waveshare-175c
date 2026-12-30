@@ -1,4 +1,5 @@
 # Copyright (c) Meta Platforms, Inc. and affiliates.
+# Modified for muse-gadget-waveshare-175c by teaguexiao; see .github/CHANGES.md.
 #
 # Licensed under the Apache License, Version 2.0 (the "License");
 # you may not use this file except in compliance with the License.
@@ -237,7 +238,7 @@ class MuseChatHostTest(unittest.TestCase):
         task = body(app, "static void vm_credentials_task(void *arg)")
         host = task.index("noise_ctrl_get_host(req->host, req->host_cap)")
         self.assertLess(host, task.index("req->vm_token = strdup(token);"))
-        self.assertLess(task.index("operation_gate_take("), host)
+        self.assertLess(task.index("background_gate_take("), host)
         noise = (ROOT / "main" / "noise_control.cpp").read_text()
         getter = body(noise, 'extern "C" bool noise_ctrl_get_host(char *out, size_t cap)')
         self.assertIn("if (!out || len >= cap) return false;", getter)

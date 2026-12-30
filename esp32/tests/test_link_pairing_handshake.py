@@ -1,4 +1,5 @@
 # Copyright (c) Meta Platforms, Inc. and affiliates.
+# Modified for muse-gadget-waveshare-175c by teaguexiao; see .github/CHANGES.md.
 #
 # Licensed under the Apache License, Version 2.0 (the "License");
 # you may not use this file except in compliance with the License.
@@ -107,6 +108,10 @@ static BaseType_t helper_task_create(void (*fn)(void *), const char *name, int s
 }
 static void helper_task_delete(void *task) { (void)task; }
 static void stack_monitor_record(void *task) { (void)task; }
+/* Setup going first (app.c, run by test_wifi_rejoin_shortcut and link_token_refusal_harness). */
+__attribute__((unused)) static void setup_hold_begin(void) {}
+__attribute__((unused)) static void setup_hold_end(void) {}
+__attribute__((unused)) static void show_setup_failure(const char *status, const char *reason) { (void)status; (void)reason; }
 static void setup_window_lock_take(void) {}
 static void setup_window_lock_give(void) {}
 static void ui_set_status(const char *status) { (void)status; }
@@ -119,6 +124,9 @@ static bool ble_server_send_pairing_status(const char *status, uint32_t generati
     test_sealed = sealed != NULL;
     free(sealed);
     return test_sealed;
+}
+__attribute__((unused)) static void provision_refused_busy(uint32_t generation) {
+    ble_server_send_pairing_status("error_operation_in_progress", generation);
 }
 static void ble_server_disconnect_pairing_session(uint32_t generation) {
     test_disconnects++;

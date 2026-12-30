@@ -1,5 +1,6 @@
 /*
  * Copyright (c) Meta Platforms, Inc. and affiliates.
+ * Modified for muse-gadget-waveshare-175c by teaguexiao; see .github/CHANGES.md.
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -104,6 +105,8 @@ muse_portal_state_t app_portal_try_wifi(const char *ssid, const char *password, 
 // waits up to wait_ms (never from the NimBLE host); true once held.
 bool app_setup_gate_take(int wait_ms);
 bool app_setup_gate_try(void);
+void app_person_gate_done(void);
+void app_wifi_want(bool on);
 void app_setup_gate_give(void);
 // Changes whenever the pairing changes hands (a setup, a reset, an unpair), under that gate: work queued under an
 // earlier setup can tell, and is dropped.

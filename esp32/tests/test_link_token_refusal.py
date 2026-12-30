@@ -1,4 +1,5 @@
 # Copyright (c) Meta Platforms, Inc. and affiliates.
+# Modified for muse-gadget-waveshare-175c by teaguexiao; see .github/CHANGES.md.
 #
 # Licensed under the Apache License, Version 2.0 (the "License");
 # you may not use this file except in compliance with the License.
@@ -56,6 +57,13 @@ FUNCTIONS = (
     "static bool vm_auth_backoff_active_unlocked(",
     "static void note_vm_credentials_accepted(",
     "static void setup_stage_set(",
+    "static void setup_hold_begin(",
+    "static void setup_hold_end(",
+    "static bool setup_goes_first(",
+    "static bool background_gives_way(",
+    "static bool background_gate_take(",
+    "static void provision_refused_busy(",
+    "static void show_setup_failure(",
     "static bool clear_setup_credentials(",
     "static bool setup_wipe_to_clean(",
     "static bool owner_data_forget_making_room(",
@@ -149,7 +157,7 @@ class LinkTokenRefusalTest(unittest.TestCase):
 
         defines = "\n".join(m.group(0) for m in re.finditer(
             r"^#define (?:TOKEN_BUF_BYTES|VM_AUTH_REFRESH_\w+|BOUND_VM_RETRY_\w+|MUSE_VM_RETRY_\w+|LIST_VMS_BUDGET_MS|VM_WAKE_\w+|WIFI_CONNECT_TIMEOUT_MS|"
-            r"SETUP_RESTART_DELAY_MS|PAIR_THEN_RESTART|SETUP_STOPS_BLE|TOKEN_PERIODIC_REFRESH_INTERVAL_US)\b(?:.*\\\n)*.*$",
+            r"SETUP_RESTART_DELAY_MS|PAIR_THEN_RESTART|SETUP_STOPS_BLE|SETUP_HOLD_S|TOKEN_PERIODIC_REFRESH_INTERVAL_US)\b(?:.*\\\n)*.*$",
             app, re.MULTILINE))
         defines += "\n" + re.search(
             r"^typedef enum \{[^}]*\} setup_reset_scope_t;$", app, re.MULTILINE

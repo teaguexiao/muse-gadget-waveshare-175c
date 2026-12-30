@@ -1,5 +1,6 @@
 /*
  * Copyright (c) Meta Platforms, Inc. and affiliates.
+ * Modified for muse-gadget-waveshare-175c by teaguexiao; see .github/CHANGES.md.
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -303,7 +304,23 @@ static bool operation_gate_take(TickType_t wait, const char *what) {
     s_gate_takes++;
     return true;
 }
-static void operation_gate_give(void) { s_gate_gives++; }
+static atomic_bool s_setup_has_gate, s_gate_gives_way;
+static void operation_gate_give(void) {
+    atomic_store(&s_gate_gives_way, false);
+    atomic_store(&s_setup_has_gate, false);
+    s_gate_gives++;
+}
+static uint32_t link_pairing_session_generation(void);
+static atomic_uint s_setup_hold_until_s;
+static atomic_int s_setup_waiting;
+static atomic_bool s_person_waiting;
+static int s_failures_shown;   /* setup failures said on the screen (show_setup_failure()) */
+static char s_failure_shown[32];
+static __attribute__((unused)) void muse_glue_setup_failed(const char *status, const char *reason) {
+    (void)reason;
+    s_failures_shown++;
+    snprintf(s_failure_shown, sizeof(s_failure_shown), "%s", status);
+}
 
 // A command's late answer (noise_control.h): the last one sent.
 typedef uint64_t noise_ctrl_session_generation_t;
@@ -2715,6 +2732,46 @@ static void first_setup_never_keeps_a_hand_set_account(void) {
     boot();
     CHECK(s_boot_setup_complete && has("setup_complete") && !has(SETUP_STAGED_KEY),
           "commit cut: the next boot didn't finish it");
+
+    // The gate held by an unpair or an update: nothing is touched, the phone hears it, its session ends and the
+    // screen says so, instead of both waiting; the next try sets up. A second request while the phone's first runs
+    // leaves that one's session alone.
+    unset_device_with_a_hand_set_account();
+    int busy_keys = nvs_used();
+    s_pairing_drops = s_failures_shown = 0;
+    s_gate_busy = true;
+    provision(NULL);
+    CHECK(!strcmp(s_pairing_failure, "error_operation_in_progress") && s_pairing_drops == 1 && nvs_used() == busy_keys
+          && !strcmp(s_setup_stage, "failed"), "a refused setup left the phone or the screen waiting");
+    CHECK(!MUSE_BUILD || (s_failures_shown == 1 && !strcmp(s_failure_shown, "error_operation_in_progress")),
+          "a refused setup isn't said on the screen");
+    atomic_store(&s_setup_has_gate, true);
+    provision(NULL);
+    CHECK(s_pairing_drops == 1, "a second request dropped the setup that runs");
+    atomic_store(&s_setup_has_gate, false);
+    s_gate_busy = false;
+    provision(NULL);
+    CHECK(s_auth_oks == 1 && has("setup_complete"), "the try after a refusal didn't set up");
+
+    // Muse can't be reached. A board that checks fails the setup, keeps what was there, and the next try works as it
+    // is; one that restarts to connect sets up without asking Muse, so an outage can't fail it.
+    unset_device_with_a_hand_set_account();
+    s_fetch_rc = VM_API_ERR_FAILED;
+    s_failures_shown = 0;
+    provision(NULL);
+#if PAIR_THEN_RESTART
+    CHECK(s_auth_oks == 1 && s_fetches == 0 && has("setup_complete"), "a setup waited on Muse");
+#else
+    CHECK(s_auth_oks == 0 && !has("setup_complete") && !has("access_token") && has("hand_token"),
+          "a setup that never reached Muse kept half of itself");
+    CHECK(s_pairing_failure[0] && !strcmp(s_setup_stage, "failed"), "and didn't say so");
+    CHECK(!atomic_load(&s_setup_has_gate), "and kept the gate");
+    s_fetch_rc = 0;
+    provision(NULL);
+    CHECK(s_auth_oks == 1 && has("setup_complete") && !strcmp(value_of("access_token"), "access-new"),
+          "the retry didn't set up");
+#endif
+    s_fetch_rc = 0;
 
 #if !PAIR_THEN_RESTART
     // The VM check fails (no VM it can use, Muse refusing the tokens, a captive portal): nothing was set up, so nothing

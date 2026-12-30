@@ -1,5 +1,6 @@
 /*
  * Copyright (c) Meta Platforms, Inc. and affiliates.
+ * Modified for muse-gadget-waveshare-175c by teaguexiao; see .github/CHANGES.md.
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -84,6 +85,14 @@ uint32_t vm_api_jittered_ms(uint32_t ms);
 // other tasks' calls are unaffected.
 void vm_api_budget_begin(uint32_t ms);
 void vm_api_budget_end(void);
+
+// Whether the calls being made should give way (setup from the phone needs
+// the operation gate their caller holds); set once, at boot. While it says
+// so no request starts and a wait between attempts ends at once: the call
+// fails as an unreachable network's does (VM_API_ERR_FAILED), never as an auth
+// failure. A request already sent is always waited out, and its answer kept:
+// a refresh cut short could lose the tokens issued in its place.
+void vm_api_on_yield(bool (*hook)(void));
 
 // When the API last answered, with any HTTP status (esp_timer time; 0: not
 // since boot). Over HTTPS, so over a connection whose certificate checked out:

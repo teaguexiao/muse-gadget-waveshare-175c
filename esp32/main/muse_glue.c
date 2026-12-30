@@ -1,5 +1,6 @@
 /*
  * Copyright (c) Meta Platforms, Inc. and affiliates.
+ * Modified for muse-gadget-waveshare-175c by teaguexiao; see .github/CHANGES.md.
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -106,6 +107,7 @@ static const char *TAG = "link.muse";
 #define KEEP_PROXY      BIT5    // persist a per-network proxy on the keeper
 #define KEEP_FORGET     BIT4    // forget the networks marked in s_saved
 #define KEEP_JOIN       BIT6    // join the saved network s_want names
+#define KEEP_ROUTE      BIT7    // save or report a per-network gateway and DNS
 
 #define CONNECT_TIMEOUT_MS 20000
 #define RETRY_MIN_US (5LL * 1000 * 1000)
@@ -251,7 +253,12 @@ static void op_wifi_status(muse_wifi_status_t *out) {
     portEXIT_CRITICAL(&s_lock);
     char joining[MUSE_SSID_MAX + 1];
 
-    if (wifi_mgr_is_connected()) {
+    // The person's choice first: turned off, it says so at once, though the
+    // connection stays until what uses it lets go (the switch sprang back on).
+    if (!muse_settings_wifi_on()) {
+        out->state = MUSE_WIFI_OFF;
+        out->detail[0] = '\0';
+    } else if (wifi_mgr_is_connected()) {
         out->state = MUSE_WIFI_CONNECTED;
         out->detail[0] = '\0';
         esp_netif_ip_info_t ip;
@@ -265,9 +272,6 @@ static void op_wifi_status(muse_wifi_status_t *out) {
             // Not always the first saved network until the keeper moves it up.
             if (ap.ssid[0]) strlcpy(out->ssid, (const char *)ap.ssid, sizeof(out->ssid));
         }
-    } else if (!muse_settings_wifi_on()) {
-        out->state = MUSE_WIFI_OFF;
-        out->detail[0] = '\0';
     } else if (wifi_mgr_joining(joining, sizeof(joining))) {
         // Found one: which, when it's not the first saved network.
         out->state = MUSE_WIFI_CONNECTING;
@@ -287,6 +291,7 @@ static void op_wifi_status(muse_wifi_status_t *out) {
 }
 
 static void op_wifi_apply(void) {
+    app_wifi_want(muse_settings_wifi_on());
     keeper_kick(KEEP_WIFI);
 }
 
@@ -771,6 +776,61 @@ static void save_proxy(int64_t *next_try) {
     printf("@wifi_proxy %s\n", ok ? "saved" : "error storage");
 }
 
+static bool s_route_pending;   // owns the two below until the keeper is done
+static bool s_route_set;
+static char s_route_ssid[MUSE_SSID_MAX + 1];
+static wifi_route_t s_route_next;
+
+bool muse_glue_wifi_route(const char *ssid, const wifi_route_t *set) {
+    if (!s_keeper) return false;   // SAFE mode: nobody would do it, and it would stay pending
+    portENTER_CRITICAL(&s_lock);
+    bool queued = !s_route_pending;
+    if (queued) {
+        strlcpy(s_route_ssid, ssid, sizeof(s_route_ssid));
+        s_route_set = set != NULL;
+        if (set) s_route_next = *set;
+        s_route_pending = true;
+    }
+    portEXIT_CRITICAL(&s_lock);
+    if (queued) keeper_kick(KEEP_ROUTE);
+    return queued;
+}
+
+// No ssid: every network's.
+bool muse_glue_wifi_routes(bool clear) {
+    wifi_route_t none = {0};
+    return muse_glue_wifi_route("", clear ? &none : NULL);
+}
+
+void muse_glue_gateway_down(wifi_route_health_t health) {
+    wifi_route_state_t st;
+    wifi_route_get_state(&st);
+    esp_ip4_addr_t gw = {.addr = st.set.gateway};
+    char text[96];
+    snprintf(text, sizeof(text), health == WIFI_ROUTE_SILENT ? "No answer from " IPSTR
+                                                              : "Wrong Wi-Fi for " IPSTR, IP2STR(&gw));
+    muse_state_set_hint_for(text, 15000);   // never wakes a dark screen
+}
+
+static void do_route(int64_t *next_try) {
+    char on[MUSE_SSID_MAX + 1];
+    if (!s_route_ssid[0]) {
+        wifi_route_state_t now;
+        wifi_route_get_state(&now);
+        if (wifi_routes_command(s_route_set) && wifi_route_is_set(&now.set)) {
+            wifi_mgr_disconnect();   // the network in use had one: the next lease is DHCP's
+            *next_try = 0;
+        }
+    } else if (wifi_route_command(s_route_ssid, s_route_set ? &s_route_next : NULL)
+        && wifi_mgr_connected_ssid(on, sizeof(on)) && !strcmp(on, s_route_ssid)) {
+        wifi_mgr_disconnect();   // the next lease gets it
+        *next_try = 0;
+    }
+    portENTER_CRITICAL(&s_lock);
+    s_route_pending = false;
+    portEXIT_CRITICAL(&s_lock);
+}
+
 #if CONFIG_MUSE_WIFI_PORTAL
 #define KEEPER_STACK_BYTES 9216
 #else
@@ -799,6 +859,7 @@ static void keeper_task(void *arg) {
     stack_monitor_t stack = STACK_MONITOR_INIT;
 
     for (;;) {
+        app_person_gate_done();   // whatever still waits for the gate below asks again
         if ((pending & (KEEP_SAVE | KEEP_JOIN | KEEP_FORGET)) && !save_saved(pending, &next_try)) {
             retry = pending & (KEEP_SAVE | KEEP_JOIN | KEEP_FORGET);
         } else if (pending & (KEEP_SAVE | KEEP_JOIN | KEEP_FORGET)) {
@@ -808,6 +869,7 @@ static void keeper_task(void *arg) {
             away_backoff = AWAY_MIN_US;
         }
         if (pending & KEEP_PROXY) save_proxy(&next_try);
+        if (pending & KEEP_ROUTE) do_route(&next_try);
         if (pending & KEEP_RELOAD) {
             // Link saves a network it has already joined (provisioning), so
             // don't treat that as a change to rejoin: dropping Wi-Fi mid-setup
@@ -1316,6 +1378,24 @@ void muse_glue_led_state(led_state_t state) {
 #endif
     // Pairing, provisioning and unpair all move the LED; pick up their config.
     keeper_kick(KEEP_RELOAD);
+}
+
+// Two lines of 16 characters: what the small round screens show of a caption.
+static const char *setup_failure_text(const char *status, const char *reason) {
+    if (!strcmp(status, "error_operation_in_progress")) return "Busy. Set up again later";
+    if (!strcmp(status, "error_storage")) return "Couldn't save. Try again";
+    if (strcmp(status, "wifi_failed")) return "Setup failed. Try again";
+    if (!strcmp(reason, "wrong_password")) return "Wrong Wi-Fi password";
+    if (!strcmp(reason, "not_found")) return "Wi-Fi network not found";
+    if (!strcmp(reason, "unsupported_security")) return "Can't use this Wi-Fi";
+    if (!strcmp(reason, "muse_unreachable")) return "Can't reach Muse on this Wi-Fi";
+    return "Couldn't join Wi-Fi";
+}
+
+#define SETUP_FAILURE_SHOWN_MS 20000
+void muse_glue_setup_failed(const char *status, const char *reason) {
+    muse_state_poke();
+    muse_state_set_hint_for(setup_failure_text(status, reason ? reason : ""), SETUP_FAILURE_SHOWN_MS);
 }
 
 #if CONFIG_MUSE_REALTIME_VOICE

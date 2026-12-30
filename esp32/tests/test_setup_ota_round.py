@@ -1,4 +1,5 @@
 # Copyright (c) Meta Platforms, Inc. and affiliates.
+# Modified for muse-gadget-waveshare-175c by teaguexiao; see .github/CHANGES.md.
 #
 # Licensed under the Apache License, Version 2.0 (the "License");
 # you may not use this file except in compliance with the License.
@@ -151,6 +152,11 @@ static bool ble_server_send_pairing_status(const char *s, uint32_t g) {
     ev(e);
     return true;
 }
+/* Setup going first (app.c, run by test_wifi_rejoin_shortcut and link_token_refusal_harness). */
+__attribute__((unused)) static void setup_hold_begin(void) {}
+__attribute__((unused)) static void setup_hold_end(void) {}
+__attribute__((unused)) static void show_setup_failure(const char *status, const char *reason) { (void)status; (void)reason; }
+__attribute__((unused)) static void provision_refused_busy(uint32_t generation) { (void)generation; }
 static void setup_window_lock_take(void) {}
 static void setup_window_lock_give(void) {}
 /* The session a failed Wi-Fi join kept for a retry (app.c, run by test_link_pairing_handshake). */

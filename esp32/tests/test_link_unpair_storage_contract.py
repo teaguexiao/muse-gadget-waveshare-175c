@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 # Copyright (c) Meta Platforms, Inc. and affiliates.
+# Modified for muse-gadget-waveshare-175c by teaguexiao; see .github/CHANGES.md.
 #
 # Licensed under the Apache License, Version 2.0 (the "License");
 # you may not use this file except in compliance with the License.
@@ -271,14 +272,14 @@ int main(void) {
         self.assertNotIn("s_setup_reset_pending", defer)
         self.assertNotIn("s_unpair_pending", defer)
         self.assertIn("defer_unpair_after_revocation()", ensure)
-        self.assertIn('operation_gate_take(portMAX_DELAY, "boot VM connect")',
+        self.assertIn('background_gate_take(portMAX_DELAY, "boot VM connect")',
                       app_run)
         # The token-maintenance call in the heartbeat loop must take the gate
         # non-blocking (timeout 0). Blocking here would let it sit on the gate
         # while a deferred revocation reset is waiting to run. The label is
         # incidental — assert the timeout and that it actually wraps the
         # token-readiness call, so a rename cannot silently drop the guarantee.
-        maintenance = app_run.index('operation_gate_take(0, ')
+        maintenance = app_run.index('background_gate_take(0, ')
         self.assertIn("ensure_access_token_ready_with_gate_held(false, true)",
                       app_run[maintenance:])
 

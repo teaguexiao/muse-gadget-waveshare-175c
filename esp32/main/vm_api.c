@@ -1,5 +1,6 @@
 /*
  * Copyright (c) Meta Platforms, Inc. and affiliates.
+ * Modified for muse-gadget-waveshare-175c by teaguexiao; see .github/CHANGES.md.
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -40,6 +41,7 @@ static char s_api_base[256] = VM_API_DEFAULT_BASE_URL;
 static _Atomic int64_t s_last_request_us;
 static _Atomic int64_t s_last_answer_us;
 static void (*s_answer_hook)(void);   // vm_api_on_answer()
+static bool (*s_yield_hook)(void);    // vm_api_on_yield()
 #if CONFIG_HOMEHUB_DAILY_WAKE
 static void (*s_date_hook)(int64_t);  // vm_api_on_date()
 #endif
@@ -161,6 +163,30 @@ void vm_api_budget_begin(uint32_t ms) {
 
 void vm_api_budget_end(void) {
     s_budget_task = NULL;
+}
+
+void vm_api_on_yield(bool (*hook)(void)) {
+    s_yield_hook = hook;
+}
+
+static bool should_yield(void) {
+    return s_yield_hook && s_yield_hook();
+}
+
+// The wait between two attempts, in short steps. False: cut short to give way.
+#define YIELD_POLL_MS 100
+static bool wait_unless_yielding(uint32_t ms) {
+    if (!s_yield_hook) {
+        vTaskDelay(pdMS_TO_TICKS(ms));
+        return true;
+    }
+    while (ms > 0) {
+        if (should_yield()) return false;
+        uint32_t step = ms < YIELD_POLL_MS ? ms : YIELD_POLL_MS;
+        vTaskDelay(pdMS_TO_TICKS(step));
+        ms -= step;
+    }
+    return true;
 }
 
 int64_t vm_api_last_answer_us(void) {
@@ -377,6 +403,9 @@ static int http_json_redirects(const char *url, esp_http_client_method_t method,
         err = esp_http_client_perform(client);
         *status_out = esp_http_client_get_status_code(client);
         resp->unsent = err != ESP_OK && !resp->heard_status && request_never_whole(err);
+        // Not reached, or not Muse's certificate: its address may be a wrong one the resolver keeps.
+        // (The origin is always one muse_server_hosts.h allows: vm_api_set_base_url().)
+        if (err == ESP_ERR_HTTP_CONNECT) network_proxy_dns_forget();
         // Any status over HTTPS came over a connection whose certificate
         // checked out: the network reaches the API (a captive portal's never
         // does), whatever the answer says.
@@ -464,6 +493,10 @@ static int http_json_with_retries(const char *url, esp_http_client_method_t meth
             ESP_LOGW(TAG, "no time left in the caller's budget for a request");
             return VM_API_ERR_FAILED;
         }
+        if (should_yield()) {
+            ESP_LOGI(TAG, "giving way to setup: no request now");
+            return VM_API_ERR_FAILED;
+        }
 
         int rc = http_json(url, method, auth_header, body, resp, &status);
         if (status_out) *status_out = status;
@@ -518,7 +551,12 @@ static int http_json_with_retries(const char *url, esp_http_client_method_t meth
             waited_ms += wait_ms;
             ESP_LOGW(TAG, "attempt %d failed (status=%d), retry in %u ms",
                      attempt, status, (unsigned)wait_ms);
-            vTaskDelay(pdMS_TO_TICKS(wait_ms));
+            if (!wait_unless_yielding(wait_ms)) {
+                ESP_LOGI(TAG, "giving way to setup: not trying again now");
+                free(resp->buf);
+                resp->buf = NULL;
+                return VM_API_ERR_FAILED;
+            }
             backoff_ms *= 2;
         } else {
             ESP_LOGE(TAG, "all %d attempts failed (last status=%d)",

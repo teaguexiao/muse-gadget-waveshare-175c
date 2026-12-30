@@ -1,4 +1,5 @@
 # Copyright (c) Meta Platforms, Inc. and affiliates.
+# Modified for muse-gadget-waveshare-175c by teaguexiao; see .github/CHANGES.md.
 #
 # Licensed under the Apache License, Version 2.0 (the "License");
 # you may not use this file except in compliance with the License.
@@ -315,6 +316,11 @@ static void session_tokens_release(void) { tokens_held = false; }
 static __attribute__((unused)) bool s_owner_change_unfinished;   /* app.c: a committed re-setup whose cleanup didn't finish */
 /* A failed re-setup's servers back in RAM (tests/test_link_setup_failure_servers.py) and the old setup's session
  * forgotten at the commit (tests/test_link_owner_change_session.py): not this harness's. */
+/* Setup going first (app.c, run by test_wifi_rejoin_shortcut and link_token_refusal_harness). */
+__attribute__((unused)) static void setup_hold_begin(void) {}
+__attribute__((unused)) static void setup_hold_end(void) {}
+__attribute__((unused)) static void show_setup_failure(const char *status, const char *reason) { (void)status; (void)reason; }
+__attribute__((unused)) static void provision_refused_busy(uint32_t generation) { (void)generation; }
 static void disconnect_vm_transports(void) {}
 static void forget_vm_session(void) {}
 static void endpoints_from_store(void) {}
@@ -1566,6 +1572,11 @@ static bool setup_locked;
 static void (*before_lock)(void);
 static uint32_t deferred_notify;
 static void notify_pairing_confirmed(uint32_t g);
+/* Setup going first (app.c, run by test_wifi_rejoin_shortcut and link_token_refusal_harness). */
+__attribute__((unused)) static void setup_hold_begin(void) {}
+__attribute__((unused)) static void setup_hold_end(void) {}
+__attribute__((unused)) static void show_setup_failure(const char *status, const char *reason) { (void)status; (void)reason; }
+__attribute__((unused)) static void provision_refused_busy(uint32_t generation) { (void)generation; }
 static void setup_window_lock_take(void) {
     void (*race)(void) = before_lock;
     before_lock = NULL;
@@ -1949,6 +1960,11 @@ __attribute__((unused)) static bool config_setup_complete(void) { return config_
 __attribute__((unused)) static bool config_setup_unset(void) { return config_setup_state() == CONFIG_SETUP_UNSET; }
 __attribute__((unused)) static bool config_setup_held(void) { return setup_held; }
 __attribute__((unused)) static void config_hold_setup(void) { setup_held = true; }
+/* Setup going first (app.c, run by test_wifi_rejoin_shortcut and link_token_refusal_harness). */
+__attribute__((unused)) static void setup_hold_begin(void) {}
+__attribute__((unused)) static void setup_hold_end(void) {}
+__attribute__((unused)) static void show_setup_failure(const char *status, const char *reason) { (void)status; (void)reason; }
+__attribute__((unused)) static void provision_refused_busy(uint32_t generation) { (void)generation; }
 static void setup_window_lock_take(void) {}
 static void setup_window_lock_give(void) {}
 static uint32_t advance_confirm_generation_locked(void) { return ++generations; }
