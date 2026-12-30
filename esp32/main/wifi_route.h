@@ -81,9 +81,14 @@ wifi_route_health_t wifi_route_health(void);   // the last check's
 
 // The serial command's work (sdk_token_console.c): saves set for ssid, or
 // with NULL reports the saved one, and prints the "@wifi_route" answer. True
-// if it saved. Reads and writes NVS: only from a task with an internal-RAM
-// stack.
-bool wifi_route_command(const char *ssid, const wifi_route_t *set);
+// if it saved. in_use: ssid is the network joined or being joined, so the
+// answer is "saved pending", with "applied" to come (wifi_route_applied());
+// else "saved next_join". Reads and writes NVS: only from a task with an
+// internal-RAM stack.
+bool wifi_route_command(const char *ssid, const wifi_route_t *set, bool in_use);
 // The same for every network's at once: prints them as "@wifi_routes [...]",
 // or with clear removes them all. True if it cleared.
-bool wifi_routes_command(bool clear);
+bool wifi_routes_command(bool clear, bool in_use);
+// Whether ssid, joined now, goes by the override saved for it: its lease came
+// after that was made current. The same stack.
+bool wifi_route_applied(const char *ssid);

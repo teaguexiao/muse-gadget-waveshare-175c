@@ -890,15 +890,19 @@ bool wifi_mgr_connect(const char *ssid, const char *password, wifi_known_auth_t 
     wifi_known_join_proxy(ssid, auth, &proxy);
     network_proxy_set_active(&proxy);
     network_proxy_wipe(&proxy, sizeof(proxy));
+    // Again, with the network said to be joining: one saved until then is used
+    // now, and one saved after knows this join didn't have it (muse_glue.c).
+    portENTER_CRITICAL(&s_join_lock);
+    strlcpy(s_join_ssid, ssid, sizeof(s_join_ssid));
+    portEXIT_CRITICAL(&s_join_lock);
+    wifi_route_t latest;
+    if (net_prefs_get_route(ssid, &latest) == NET_PREFS_OK) route = latest;
     wifi_route_set_current(&route);
 
     s_retry = 0;
     atomic_store(&s_join_failure, (int)JOIN_FAILURE_UNKNOWN);
     atomic_store(&s_join_associated, false);
     s_connecting = true;
-    portENTER_CRITICAL(&s_join_lock);
-    strlcpy(s_join_ssid, ssid, sizeof(s_join_ssid));
-    portEXIT_CRITICAL(&s_join_lock);
     s_reconnect_backoff_ms = RECONNECT_BACKOFF_MIN_MS;
     xEventGroupClearBits(s_events, BIT_CONNECTED | BIT_FAIL | BIT_GOT_IP | BIT_CANCEL);
 

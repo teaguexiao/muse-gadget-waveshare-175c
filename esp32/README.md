@@ -292,13 +292,18 @@ Over serial, with the exact SSID:
 ```
 
 `gateway` or `dns` alone leaves the other to DHCP. The board answers
-`@wifi_route saved` (a board with the full UI then rejoins the network if it's
-the one in use; others use it from the next join), or the setting as JSON.
+`@wifi_route saved next_join`, or on a board with the full UI, for the network
+it's on or joining, `@wifi_route saved pending`: it then rejoins, once a setup
+from the phone under way is over, and says `@wifi_route applied` (with
+`off_subnet`: not used, see below). A report is the setting as JSON.
 `>wifi_routes` lists every network's, and `>wifi_routes=clear` removes them
-all. Nothing but a clear removes one: it's kept apart from the pairing and the
+all. One that makes no sense answers `error damaged`, shows on the screen, and
+keeps its network from being joined until it's set again or cleared; the whole
+list damaged, every network. Nothing but a clear removes one: it's kept apart from the pairing and the
 saved networks, so pairing again, Reset pairing, forgetting the network or an
 update leaves it, and it can be set before the network is saved. Clear them
-before the gadget goes to someone else, since they name your networks. While
+before the gadget goes to someone else, since they name your networks (only
+erasing the whole flash removes every trace of them, and the SDK token). While
 its gateway is down the gadget stays with it, never the DHCP one, and says so
 on the screen, in the log and as `route_gateway_silent` in `>net.check`. A
 gateway that isn't on the leased subnet is ignored along with its DNS server,

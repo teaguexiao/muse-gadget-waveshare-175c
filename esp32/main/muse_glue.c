@@ -812,23 +812,47 @@ void muse_glue_gateway_down(wifi_route_health_t health) {
     muse_state_set_hint_for(text, 15000);   // never wakes a dark screen
 }
 
-static void do_route(int64_t *next_try) {
+static const char *s_route_due;   // the command whose change the network in use has yet to take, else NULL (keeper)
+
+// Has the network in use take the override just saved for it: that takes a new
+// lease, so it's left and joined again, under the setup operation gate, so
+// never in the middle of a setup from the phone, which it would fail. A join
+// already under way may have started with the old one: seen once it's done.
+static void follow_route(int64_t *next_try) {
+    static bool waiting;   // logged once per wait
     char on[MUSE_SSID_MAX + 1];
-    if (!s_route_ssid[0]) {
+    if (!s_route_due || !wifi_mgr_connected_ssid(on, sizeof(on))) return;   // the next join has it
+    if (wifi_route_applied(on)) {
         wifi_route_state_t now;
         wifi_route_get_state(&now);
-        if (wifi_routes_command(s_route_set) && wifi_route_is_set(&now.set)) {
-            wifi_mgr_disconnect();   // the network in use had one: the next lease is DHCP's
-            *next_try = 0;
-        }
-    } else if (wifi_route_command(s_route_ssid, s_route_set ? &s_route_next : NULL)
-        && wifi_mgr_connected_ssid(on, sizeof(on)) && !strcmp(on, s_route_ssid)) {
-        wifi_mgr_disconnect();   // the next lease gets it
+        printf("@%s applied%s\n", s_route_due, now.off_subnet ? " off_subnet" : "");   // DHCP's are in use then
+        fflush(stdout);
+        s_route_due = NULL;
+        waiting = false;
+    } else if (app_setup_gate_try()) {
+        wifi_mgr_disconnect();
         *next_try = 0;
+        app_setup_gate_give();
+        waiting = false;
+    } else if (!waiting) {
+        ESP_LOGI(TAG, "gateway setting: another setup operation is active; the change waits for it");
+        waiting = true;
+    }
+}
+
+static void do_route(int64_t *next_try) {
+    char on[MUSE_SSID_MAX + 1];
+    bool all = !s_route_ssid[0];
+    bool in_use = (wifi_mgr_connected_ssid(on, sizeof(on)) || wifi_mgr_joining(on, sizeof(on)))
+                  && (all || !strcmp(on, s_route_ssid));
+    if (all ? wifi_routes_command(s_route_set, in_use)
+            : wifi_route_command(s_route_ssid, s_route_set ? &s_route_next : NULL, in_use)) {
+        if (in_use) s_route_due = all ? "wifi_routes" : "wifi_route";
     }
     portENTER_CRITICAL(&s_lock);
     s_route_pending = false;
     portEXIT_CRITICAL(&s_lock);
+    follow_route(next_try);
 }
 
 #define ROUTE_DAMAGED "Gateway setting damaged"
@@ -873,6 +897,7 @@ static void keeper_task(void *arg) {
         }
         if (pending & KEEP_PROXY) save_proxy(&next_try);
         if (pending & KEEP_ROUTE) do_route(&next_try);
+        else follow_route(&next_try);
         if (pending & KEEP_RELOAD) {
             // Link saves a network it has already joined (provisioning), so
             // don't treat that as a change to rejoin: dropping Wi-Fi mid-setup

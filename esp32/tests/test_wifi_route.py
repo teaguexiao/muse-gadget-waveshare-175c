@@ -175,6 +175,8 @@ int main(int argc, char **argv) {
     assert(cache_clears == 2);
     ack();
     assert(uses("198.51.100.201", "198.51.100.201", NULL) && gw_calls == 1);
+    saved = ours; assert(wifi_route_applied("Office"));
+    saved = none; assert(!wifi_route_applied("Office") && !wifi_route_applied("bad"));
     /* Renewals put DHCP's back each time; every one is overridden again. */
     for (int i = 0; i < 3; i++) assert(wifi_route_renew() && uses("198.51.100.201", "198.51.100.201", NULL));
     wifi_route_get_state(&st);
@@ -270,12 +272,12 @@ class WifiRoute(unittest.TestCase):
         report = [json.loads(line.removeprefix("@wifi_route ")) for line in (out[0], out[2], out[4])]
         off = {"ssid": "Office", "type": "off", "gateway": "", "dns": ""}
         self.assertEqual(report, [off, {"ssid": "Office", "type": "manual", "gateway": "192.0.2.2", "dns": "192.0.2.3"}, off])
-        self.assertEqual((out[1], out[3]), ("@wifi_route saved", "@wifi_route saved"))
+        self.assertEqual((out[1], out[3]), ("@wifi_route saved next_join", "@wifi_route saved next_join"))
 
     def test_every_override_listed_and_cleared_at_once(self):
         out = self.console("wifi_route=" + json.dumps({"ssid": "Office", "route": {"dns": "192.0.2.3"}}), "wifi_routes",
                            "wifi_routes=clear", 'wifi_route={"ssid":"Office"}', "wifi_routes=x")
-        self.assertEqual(out[:3], ["@wifi_route saved", "@wifi_routes []", "@wifi_routes cleared"])
+        self.assertEqual(out[:3], ["@wifi_route saved next_join", "@wifi_routes []", "@wifi_routes cleared"])
         self.assertEqual(json.loads(out[3].removeprefix("@wifi_route "))["type"], "off")
         self.assertEqual(out[4], "not ours")
 

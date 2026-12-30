@@ -175,18 +175,25 @@ wifi_route_health_t wifi_route_check(void) {
     return now;
 }
 
+bool wifi_route_applied(const char *ssid) {
+    wifi_route_t saved;
+    wifi_route_state_t st;
+    wifi_route_get_state(&st);
+    return net_prefs_get_route(ssid, &saved) == NET_PREFS_OK && saved.gateway == st.set.gateway && saved.dns == st.set.dns;
+}
+
 static const char *not_ok(net_prefs_read_t how) {
     return how == NET_PREFS_DAMAGED ? "error damaged" : "error storage";
 }
 
-bool wifi_route_command(const char *ssid, const wifi_route_t *set) {
+bool wifi_route_command(const char *ssid, const wifi_route_t *set, bool in_use) {
     wifi_route_t now = {0};
     bool saved = false;
     net_prefs_read_t how = NET_PREFS_OK;
     if (set) {
         saved = net_prefs_set_route(ssid, set) && net_prefs_get_route(ssid, &now) == NET_PREFS_OK
                 && now.gateway == set->gateway && now.dns == set->dns;
-        printf("@wifi_route %s\n", saved ? "saved" : "error storage");
+        printf("@wifi_route %s\n", !saved ? "error storage" : in_use ? "saved pending" : "saved next_join");
     } else if ((how = net_prefs_get_route(ssid, &now)) != NET_PREFS_OK) {
         printf("@wifi_route %s\n", not_ok(how));
     } else {
@@ -205,11 +212,11 @@ bool wifi_route_command(const char *ssid, const wifi_route_t *set) {
     return saved;
 }
 
-bool wifi_routes_command(bool clear) {
+bool wifi_routes_command(bool clear, bool in_use) {
     bool cleared = false;
     if (clear) {
         cleared = net_prefs_clear_routes();
-        printf("@wifi_routes %s\n", cleared ? "cleared" : "error storage");
+        printf("@wifi_routes %s\n", !cleared ? "error storage" : in_use ? "cleared pending" : "cleared");
     } else {
         net_prefs_read_t how;
         char *text = net_prefs_list_routes(&how);

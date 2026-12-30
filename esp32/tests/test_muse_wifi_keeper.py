@@ -195,16 +195,30 @@ typedef struct { uint32_t gateway, dns; } wifi_route_t;
 static bool s_route_pending = true, s_route_set, route_saves = true;
 static char s_route_ssid[33] = "Office";
 static wifi_route_t s_route_next;
-static bool wifi_route_command(const char *ssid, const wifi_route_t *set) { (void)ssid; return set && route_saves; }
-typedef struct { wifi_route_t set; } wifi_route_state_t;
-static wifi_route_t route_now;   /* the network in use's */
+typedef struct { wifi_route_t set; bool off_subnet; } wifi_route_state_t;
+static wifi_route_t route_now, office_route;   /* the network in use's, as it was joined, and what is saved for Office */
+static bool said_in_use;
+static bool wifi_route_command(const char *ssid, const wifi_route_t *set, bool in_use) {
+    said_in_use = in_use;
+    if (!set || !route_saves) return false;
+    if (!strcmp(ssid, "Office")) office_route = *set;
+    return true;
+}
+static bool wifi_route_applied(const char *ssid) {
+    return strcmp(ssid, "Office") || !memcmp(&route_now, &office_route, sizeof(route_now));
+}
+static char joining[33];
+static bool wifi_mgr_joining(char *out, size_t cap) { snprintf(out, cap, "%s", joining); return joining[0]; }
 static bool wifi_mgr_take_route_damaged(void) { bool was = route_damage; route_damage = false; return was; }
 static int hints;
 static void muse_state_set_hint_for(const char *text, unsigned ms) { (void)ms; assert(strstr(text, "damaged")); hints++; }
 static int routes_cleared;
 static void wifi_route_get_state(wifi_route_state_t *st) { st->set = route_now; }
-static bool wifi_route_is_set(const wifi_route_t *r) { return r->gateway || r->dns; }
-static bool wifi_routes_command(bool clear) { routes_cleared += clear; return clear; }
+static bool wifi_routes_command(bool clear, bool in_use) {
+    said_in_use = in_use; routes_cleared += clear;
+    if (clear) office_route = (wifi_route_t){0};
+    return clear;
+}
 static void *s_keeper;
 static bool wifi_mgr_connected_ssid(char *out, size_t cap) { (void)snprintf(out, cap, "%s", ap_ssid); return connected; }
 static void apply_tick(void) {
@@ -228,7 +242,7 @@ static void xTaskNotifyWait(int a, unsigned b, uint32_t *pending, int wait) {
 }
 ''' + constants + "\n".join(function_source(glue, f) for f in (
             "static bool seen_in_scan_locked(", "static void op_wifi_set(", "static void op_wifi_join(",
-            "static void op_wifi_forget(")) + function_source(glue, "static bool save_saved(") + function_source(glue, "static void save_proxy(") + function_source(glue, "bool muse_glue_wifi_route(") + function_source(glue, "bool muse_glue_wifi_routes(") + '\n#define ROUTE_DAMAGED "Gateway setting damaged"\n' + function_source(glue, "static void do_route(") + function_source(glue, "static void keeper_task(") + r'''
+            "static void op_wifi_forget(")) + function_source(glue, "static bool save_saved(") + function_source(glue, "static void save_proxy(") + function_source(glue, "bool muse_glue_wifi_route(") + function_source(glue, "bool muse_glue_wifi_routes(") + 'static const char *s_route_due;\n#define ROUTE_DAMAGED "Gateway setting damaged"\n' + function_source(glue, "static void follow_route(") + function_source(glue, "static void do_route(") + function_source(glue, "static void keeper_task(") + r'''
 static void run(void) {
     apply_tick();
     if (!setjmp(tick_end)) keeper_task(NULL);
@@ -429,9 +443,16 @@ int main(int argc, char **argv) {
         break;
     }
     case 23: { // A saved override rejoins the network in use, whose next lease gets it.
-        connected = true; s_route_set = true;
+        connected = true; s_route_set = true; s_route_next.gateway = 7;
         int64_t next = 99; do_route(&next);
-        assert(disconnects == 1 && next == 0 && !s_route_pending);
+        assert(said_in_use && disconnects == 1 && next == 0 && !s_route_pending && s_route_due);
+        follow_route(&next);
+        assert(s_route_due && disconnects == 1);   // off it for now
+        connected = true; route_now = office_route;   // joined again, with it
+        follow_route(&next);
+        assert(!s_route_due && disconnects == 1);
+        do_route(&next);   // the same again: in use already
+        assert(said_in_use && !s_route_due && disconnects == 1);
         break;
     }
     case 24: { // A report, a failed save and another network's leave the connection alone.
@@ -439,7 +460,7 @@ int main(int argc, char **argv) {
         int64_t next = 99; do_route(&next);
         s_route_set = true; route_saves = false; do_route(&next);
         route_saves = true; strcpy(ap_ssid, "Home"); do_route(&next);
-        assert(disconnects == 0 && next == 99 && !s_route_pending);
+        assert(!said_in_use && !s_route_due && disconnects == 0 && next == 99 && !s_route_pending);
         break;
     }
     case 25: { // Every override cleared at once: the network in use rejoins only if it had one.
@@ -447,7 +468,7 @@ int main(int argc, char **argv) {
         assert(muse_glue_wifi_routes(true) && s_route_pending && !muse_glue_wifi_routes(false));   // one at a time
         int64_t next = 99; do_route(&next);
         assert(routes_cleared == 1 && !disconnects && next == 99 && !s_route_pending);
-        route_now.gateway = 1;
+        route_now.gateway = office_route.gateway = 1;
         assert(muse_glue_wifi_routes(false)); do_route(&next);   // a list changes nothing
         assert(routes_cleared == 1 && !disconnects);
         assert(muse_glue_wifi_routes(true)); do_route(&next);
@@ -457,6 +478,28 @@ int main(int argc, char **argv) {
     case 26: { // SAFE mode has no keeper: refused, and not left pending for good.
         s_route_pending = false; s_keeper = NULL;
         assert(!muse_glue_wifi_route("Office", NULL) && !muse_glue_wifi_routes(true) && !s_route_pending);
+        break;
+    }
+    case 27: { // During a setup from the phone, which holds the gate: saved, the network left alone until it's over.
+        connected = true; s_route_set = true; s_route_next.gateway = 7; gate_busy = true;
+        int64_t next = 99; do_route(&next);
+        assert(said_in_use && office_route.gateway == 7 && s_route_due && !s_route_pending);
+        for (int i = 0; i < 100; i++) follow_route(&next);
+        assert(!disconnects && next == 99 && connected && s_route_due);
+        gate_busy = false; follow_route(&next);
+        assert(disconnects == 1 && next == 0 && !gate_held);
+        break;
+    }
+    case 28: { // While the network is being joined, maybe with the old one: seen once it's joined.
+        strcpy(joining, "Office"); s_route_set = true; s_route_next.gateway = 7;
+        int64_t next = 99; do_route(&next);
+        assert(said_in_use && s_route_due && !disconnects);
+        joining[0] = 0; connected = true;   // it had begun with the old one
+        follow_route(&next);
+        assert(disconnects == 1 && next == 0 && s_route_due);
+        connected = true; strcpy(ap_ssid, "Home");   // another network instead: nothing left to do here
+        follow_route(&next);
+        assert(disconnects == 1 && !s_route_due);
         break;
     }
     case 29: { // A damaged gateway setting: said once however often it's refused, and again after a network worked.
@@ -510,6 +553,11 @@ int main(int argc, char **argv) {
 
     def test_gateway_commands_without_a_keeper_are_refused(self):
         self.run_case(26)
+
+    def test_a_gateway_change_waits_for_a_setup_from_the_phone_or_a_join(self):
+        for case in (27, 28):
+            with self.subTest(case=case):
+                self.run_case(case)
 
     def test_a_damaged_gateway_setting_is_said_once(self):
         self.run_case(29)
