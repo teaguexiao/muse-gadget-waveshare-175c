@@ -49,6 +49,7 @@ HARNESS = r"""
 #include "config_store.h"
 #include "freertos/semphr.h"
 #include "net_prefs.h"
+#include "cJSON.h"
 #include "nvs.h"
 #include "wifi_known.h"
 #undef assert
@@ -122,6 +123,9 @@ static bool set_as(const char *ssid, const char *gw, const char *dns) {
     wifi_route_t r;
     return net_prefs_get_route(ssid, &r) == NET_PREFS_OK && r.gateway == (gw ? ip(gw) : 0) && r.dns == (dns ? ip(dns) : 0);
 }
+/* cJSON's memory, as app_run() gives it its own: none from the left'th on, -1 for plenty. */
+static int left = -1;
+static void *some_malloc(size_t n) { return left == 0 ? NULL : (left -= left > 0, malloc(n)); }
 #define KEPT() assert(set_as("Office", "192.0.2.201", "192.0.2.202"))
 /* As app_run() starts: whatever a power cut left of a reset. */
 static void boot(void) { assert(config_resume_owner_reset()); }
@@ -205,14 +209,41 @@ int main(void) {
         assert(net_prefs_set_route("Office", k % 2 ? &r : &off) && set_as("Office", k % 2 ? "192.0.2.201" : NULL, k % 2 ? "192.0.2.202" : NULL));
         assert(set_as("Home", NULL, "192.0.2.9"));
     }
-    /* The list itself damaged: no network's is known, so none is taken for "none", until it's cleared or set. */
+    /* The list itself damaged: no network's is known, so none is taken for "none", until it's cleared. */
     for (int k = 0; k < 4; k++) {
         assert(nvs_set_str(h, "routes", k % 2 ? "{}" : "[{\"s\":\"Off") == ESP_OK);
         assert(net_prefs_get_route("Office", &other) == NET_PREFS_DAMAGED && net_prefs_get_route("Cafe", &other) == NET_PREFS_DAMAGED);
         assert(!net_prefs_list_routes(&how) && how == NET_PREFS_DAMAGED && !net_prefs_set_route("Office", &off));
-        assert(k < 2 ? net_prefs_clear_routes() : net_prefs_set_route("Office", &r));
-        assert(set_as("Cafe", NULL, NULL));
+        /* Other networks' may still be in it: a new one is refused, not written over it. */
+        assert(!net_prefs_set_route("Office", &r) && !strcmp(e[find("net_prefs", "routes")].value, k % 2 ? "{}" : "[{\"s\":\"Off"));
+        assert(net_prefs_clear_routes() && set_as("Cafe", NULL, NULL) && net_prefs_set_route("Office", &r));
+        KEPT();
     }
+
+    /* Out of memory anywhere along the way: never taken for damage or for no gateway, and never written over. */
+    cJSON_Hooks hooks = {some_malloc, free};
+    cJSON_InitHooks(&hooks);
+    assert(nvs_set_str(h, "routes", " [ {\"s\":\"Office\", \"g\":\"192.0.2.201\",\"d\":\"192.0.2.202\", \"n\":[-1.5e3,true,null,{}]},"
+                                    "{\"s\":\"Caf\\u00e9 \\\"x\\\"\",\"d\":\"192.0.2.9\"}] ") == ESP_OK);
+    int fails = 0;
+    for (int k = 0, done = 0; !done; k++) {
+        char *before = strdup(e[find("net_prefs", "routes")].value);
+        wifi_route_t got;
+        left = k;
+        net_prefs_read_t read = net_prefs_get_route("Office", &got);
+        assert(read == NET_PREFS_UNREAD || (read == NET_PREFS_OK && got.gateway == r.gateway && got.dns == r.dns));
+        left = k;
+        list = net_prefs_list_routes(&how);
+        assert(list ? how == NET_PREFS_OK : how == NET_PREFS_UNREAD);
+        free(list);
+        left = k;
+        done = net_prefs_set_route("Home", &other);
+        left = -1;
+        if (!done) assert(++fails && !strcmp(e[find("net_prefs", "routes")].value, before));
+        free(before);
+    }
+    assert(fails > 20 && set_as("Office", "192.0.2.201", "192.0.2.202") && set_as("Caf\xc3\xa9 \"x\"", NULL, "192.0.2.9"));
+    assert(net_prefs_clear_routes() && net_prefs_set_route("Office", &r));
     KEPT();
 
     /* No more than it holds, and those it has stay. */

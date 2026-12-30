@@ -33,15 +33,17 @@
 typedef enum {
     NET_PREFS_OK,
     NET_PREFS_UNREAD,    // not read this time (NVS, memory): another try may
-    NET_PREFS_DAMAGED,   // read, and it makes no sense: until it's set again or cleared
+    NET_PREFS_DAMAGED,   // read, and it makes no sense, however much memory there is
 } net_prefs_read_t;
 // ssid's override, zeros for none, whether or not the network is saved now.
 // Not OK: there's no telling, and *out is zeros. One damaged entry is damage
 // to its own network only; the whole list damaged is every network's, since
 // any of them may have had one.
 net_prefs_read_t net_prefs_get_route(const char *ssid, wifi_route_t *out);
-// Saves it; one with neither address clears it. False: not saved. In place of
-// a list that's damaged whole, only a new setting is.
+// Saves it; one with neither address clears it. False: not saved, and what's
+// there is as it was. That's always so of a list that can't be read or is
+// damaged whole, since every other network's may still be in it: only
+// net_prefs_clear_routes() replaces that.
 bool net_prefs_set_route(const char *ssid, const wifi_route_t *route);
 // Every override, as JSON to free with cJSON_free():
 // [{"ssid":...,"gateway":...,"dns":...}], an address left to DHCP left out;

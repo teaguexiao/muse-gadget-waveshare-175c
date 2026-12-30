@@ -59,6 +59,55 @@ static bool write_text(const char *key, const char *text) {
     return ok;
 }
 
+#define PLAIN_DEPTH 8   // the list is 2 deep; deeper is damage, and stack
+
+// Past one JSON value and the space around it, NULL if it isn't one. cJSON
+// fails alike for text that's no JSON and for no memory, and only the first is
+// damage: this tells them apart, and takes no memory.
+static const char *skip_space(const char *p) {
+    return p + strspn(p, " \t\r\n");
+}
+
+static const char *past_string(const char *p) {
+    if (*p++ != '"') return NULL;
+    for (; *p != '"'; p++) {
+        if (!*p || (*p == '\\' && !*++p)) return NULL;
+    }
+    return p + 1;
+}
+
+static const char *past_value(const char *p, int depth) {
+    p = skip_space(p);
+    if (*p == '[' || *p == '{') {
+        char close = *p == '[' ? ']' : '}';
+        if (depth >= PLAIN_DEPTH) return NULL;
+        p = skip_space(p + 1);
+        if (*p == close) return skip_space(p + 1);
+        for (;;) {
+            if (close == '}') {
+                p = past_string(skip_space(p));
+                if (!p || *(p = skip_space(p)) != ':') return NULL;
+                p++;
+            }
+            p = past_value(p, depth + 1);
+            if (!p || (*p != ',' && *p != close)) return NULL;
+            if (*p++ == close) return skip_space(p);
+        }
+    }
+    if (*p == '"') {
+        p = past_string(p);
+    } else {
+        size_t n = strspn(p, "+-.0123456789Eaeflnrstu");   // a number, true, false or null
+        p = n ? p + n : NULL;
+    }
+    return p ? skip_space(p) : NULL;
+}
+
+static bool is_array_text(const char *text) {
+    const char *end = *skip_space(text) == '[' ? past_value(text, 0) : NULL;
+    return end && !*end;
+}
+
 // The saved overrides, an empty array for none. NULL: *how says why.
 static cJSON *routes(net_prefs_read_t *how) {
     esp_err_t err;
@@ -68,7 +117,7 @@ static cJSON *routes(net_prefs_read_t *how) {
     if (root && cJSON_IsArray(root)) {
         *how = NET_PREFS_OK;
     } else if (text) {
-        *how = NET_PREFS_DAMAGED;
+        *how = is_array_text(text) ? NET_PREFS_UNREAD : NET_PREFS_DAMAGED;
         cJSON_Delete(root);
         root = NULL;
     }
@@ -123,17 +172,12 @@ bool net_prefs_set_route(const char *ssid, const wifi_route_t *route) {
     if (!ssid || !ssid[0] || !route) return false;
     net_prefs_read_t how;
     cJSON *root = routes(&how);
-    if (!root) {
-        // A list damaged whole is replaced only by a new setting, never by a
-        // clear, and one that just couldn't be read by neither.
-        if (how != NET_PREFS_DAMAGED || !wifi_route_is_set(route)) return false;
-        root = cJSON_CreateArray();
-    }
+    if (!root) return false;   // whatever is wrong, other networks' may be in there
     for (int i = cJSON_GetArraySize(root) - 1; i >= 0; i--) {
         if (!strcmp(item_ssid(cJSON_GetArrayItem(root, i)), ssid)) cJSON_DeleteItemFromArray(root, i);
     }
-    bool ok = root != NULL;
-    if (ok && wifi_route_is_set(route)) {
+    bool ok = true;
+    if (wifi_route_is_set(route)) {
         cJSON *item = cJSON_CreateObject();
         ok = cJSON_GetArraySize(root) < NET_PREFS_ROUTES_MAX && item && cJSON_AddStringToObject(item, "s", ssid)
              && add_addr(item, "g", route->gateway) && add_addr(item, "d", route->dns)
