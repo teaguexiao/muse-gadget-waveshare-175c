@@ -395,6 +395,8 @@ struct turn_t {
     size_t native_bytes;     /* MP3 received for it */
     int native_gaps;         /* times it ran dry */
     int native_peak;         /* loudest sample decoded from it */
+    int64_t native_last_us;  /* when its last bytes came, or could have been taken */
+    bool native_cut;         /* it stopped partway: the rest of the text is shown at reading pace */
 #endif
     bool taken_back;         /* the reply shown was emptied with nothing in its place: the caption shows nothing */
     uint8_t *mp3;            /* MP3_BUF */
@@ -3497,6 +3499,11 @@ static void mp3_reset(void)
  * needs its id and this connection.
  */
 #define NATIVE_TTS_WAIT_US (20 * 1000000LL)   /* with no MP3 by then, the reply is shown in silence */
+#define NATIVE_BYTES_PER_S 16000
+#define NATIVE_BYTES_PER_TEXT 1050
+/* None for this long once it has begun: it won't end by itself. A slow network was seen to pause it for several
+ * seconds at a time and then go on, so this is well past that. */
+#define NATIVE_TTS_IDLE_US (20 * 1000000LL)
 
 /* The ways to ask, each tried after the one before says 404. This file knows
  * a message by its bare id (muse_chat_message_key), and the VM was seen to
@@ -3551,14 +3558,31 @@ static bool native_speak(int i)
     s_turn.native_us = now_us();
     s_turn.native_bytes = 0;
     s_turn.native_peak = s_turn.native_gaps = 0;
+    s_turn.native_last_us = 0;
+    s_turn.native_cut = false;
     return true;
 }
 
-/* Whether enough of the MP3 (128 kbps, about NATIVE_BYTES_PER_TEXT for each
+/* The speech has begun and stopped coming. room: there was somewhere to put more, so the wait is the VM's. */
+static bool native_stalled(bool room)
+{
+    if (!s_turn.native_bytes || s_turn.mp3_ended || !room) {
+        s_turn.native_last_us = now_us();
+        return false;
+    }
+    return now_us() - s_turn.native_last_us > NATIVE_TTS_IDLE_US;
+}
+
+/* A message's text left unspoken when its speech was cut short, in frames at reading pace. */
+static uint32_t native_unspoken(size_t text_len)
+{
+    size_t spoken = s_turn.native_bytes / NATIVE_BYTES_PER_TEXT;
+    return s_turn.native_cut && spoken < text_len ? (uint32_t)((text_len - spoken) * MIC_RATE / TEXT_CHARS_PER_S) : 0;
+}
+
+/* Whether enough of the MP3 (128 kbps, NATIVE_BYTES_PER_S, about NATIVE_BYTES_PER_TEXT for each
  * byte of its text) is here to play on without running dry: the rest, at the
  * rate it has come so far less a fifth, arrives before it's needed. */
-#define NATIVE_BYTES_PER_S 16000
-#define NATIVE_BYTES_PER_TEXT 1050
 static bool native_enough(size_t text_len)
 {
     size_t need = CONFIG_MUSE_NATIVE_TTS_PREBUFFER_KB * 1024;
@@ -3651,6 +3675,11 @@ static void tts_pump(void)
             ESP_LOGW(TAG, "no speech from Muse in time; showing the message without it");
             tts_cancel();
             pace_shown(s_turn.msgs[s_turn.tts_msg], s_turn.tts_msg);
+        } else if (native_stalled(MP3_BUF - s_turn.mp3_len >= MP3_POLL_ROOM)) {
+            ESP_LOGW(TAG, "speech stopped coming at %u bytes; the rest of the message is shown without it",
+                     (unsigned)s_turn.native_bytes);
+            native_cancel();
+            s_turn.native = s_turn.native_cut = s_turn.mp3_ended = true;   /* what came still plays */
         }
         return;   /* tts_data() takes its MP3 */
     }
@@ -3760,6 +3789,7 @@ static void tts_data(const uint8_t *data, size_t len)
                  (int)((now_us() - s_turn.native_us) / 1000));
     }
     s_turn.native_bytes += len;
+    s_turn.native_last_us = now_us();
 #endif
     mark(M_MP3);
     memcpy(s_turn.mp3 + s_turn.mp3_len, data, len);
@@ -3786,6 +3816,7 @@ static void tts_end(stream_t *s, bool ok)
             pace_shown(s_turn.msgs[i], i);
             return;
         }
+        s_turn.native_cut = !ok;
         s_turn.mp3_ended = true;   /* cut short, what came still plays */
         return;
     }
@@ -3922,6 +3953,9 @@ static void decode(void)
         /* All of it is here: what's decoded plus what the bitrate says the rest holds. */
         uint32_t rest = (uint32_t)((uint64_t)s_turn.mp3_len * 8 * MIC_RATE / (s_turn.kbps * 1000));
         m.pcm_frames = s_turn.pcm_out - m.pcm_start + rest;
+#if CONFIG_MUSE_NATIVE_TTS
+        m.pcm_frames += s_turn.native ? native_unspoken(CAPTION_LEN(s_turn.texts + s_turn.tts_msg * TEXT_MAX)) : 0;
+#endif
     }
     if (s_turn.mp3_ended && !s_turn.mp3_len) {
         if (s_turn.spoken && s_turn.pcm_out == m.pcm_start && !m.emptied) {
@@ -3937,6 +3971,13 @@ static void decode(void)
         if (s_turn.native) {
             ESP_LOGI(TAG, "speech: decoded %.2f s, peak %d, %d gap(s)",
                      (double)(s_turn.pcm_out - m.pcm_start) / MIC_RATE, s_turn.native_peak, s_turn.native_gaps);
+            uint32_t unspoken = native_unspoken(CAPTION_LEN(s_turn.texts + s_turn.tts_msg * TEXT_MAX));
+            if (unspoken) {
+                m.pcm_frames = s_turn.pcm_out - m.pcm_start + unspoken;
+                s_turn.native = s_turn.spoken = false;
+                s_turn.silent = true;   /* pace_silently() goes on from here, and ends the message */
+                return;
+            }
         }
 #endif
         m.pcm_end = s_turn.pcm_out;
