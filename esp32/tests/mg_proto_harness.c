@@ -1,5 +1,6 @@
 /*
  * Copyright (c) Meta Platforms, Inc. and affiliates.
+ * Modified for muse-gadget-waveshare-175c by teaguexiao; see .github/CHANGES.md.
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -389,6 +390,29 @@ static void test_route(void)
     CHECK(mg_route_decide(MG_POLICY_AUTO, &in) == MG_ROUTE_WIFI);   /* the Wi-Fi path keeps its own notes */
     CHECK(mg_route_decide(MG_POLICY_BLE_ONLY, &in) == MG_ROUTE_NONE);
     CHECK(mg_route_decide(MG_POLICY_WIFI_ONLY, NULL) == MG_ROUTE_WIFI);
+
+    /* Wi-Fi first: a ready phone takes only what Wi-Fi can't. */
+    mg_route_inputs_t wf = { .client_connected = true, .client_ready = true, .ptt_enabled = true, .wifi_ready = true,
+                             .wifi_up = true };
+    CHECK(mg_route_decide(MG_POLICY_WIFI_FIRST, &wf) == MG_ROUTE_WIFI);
+    CHECK(mg_route_decide(MG_POLICY_AUTO, &wf) == MG_ROUTE_BLE);   /* the phone first, as set (talk_first=phone) */
+    /* On Wi-Fi, Muse not reached there (just started, or a network that doesn't get there): the phone. */
+    wf.wifi_up = false;
+    CHECK(mg_route_decide(MG_POLICY_WIFI_FIRST, &wf) == MG_ROUTE_BLE);
+    /* No phone that can take it: Wi-Fi's, which keeps the note until something does. */
+    wf.unproven = true;
+    CHECK(mg_route_decide(MG_POLICY_WIFI_FIRST, &wf) == MG_ROUTE_WIFI);
+    wf.held_ok = true;
+    CHECK(mg_route_decide(MG_POLICY_WIFI_FIRST, &wf) == MG_ROUTE_WIFI);
+    wf.held_ok = wf.unproven = false;
+    wf.wifi_ready = false;
+    CHECK(mg_route_decide(MG_POLICY_WIFI_FIRST, &wf) == MG_ROUTE_BLE);
+    wf.unproven = true;   /* no key, or no proof yet: never sent */
+    CHECK(mg_route_decide(MG_POLICY_WIFI_FIRST, &wf) == MG_ROUTE_WIFI);
+    wf.held_ok = true;
+    CHECK(mg_route_decide(MG_POLICY_WIFI_FIRST, &wf) == MG_ROUTE_HELD);
+    wf = (mg_route_inputs_t){ .queue_available = true, .queue_enabled = true };
+    CHECK(mg_route_decide(MG_POLICY_WIFI_FIRST, &wf) == MG_ROUTE_QUEUE);
 
     /* A BLE-only gadget (CONFIG_MUSE_GADGET_BLE_STANDALONE): BLE_ONLY, never Wi-Fi ready. */
     mg_route_inputs_t sa = { .queue_available = true, .queue_enabled = true };

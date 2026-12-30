@@ -1,5 +1,6 @@
 /*
  * Copyright (c) Meta Platforms, Inc. and affiliates.
+ * Modified for muse-gadget-waveshare-175c by teaguexiao; see .github/CHANGES.md.
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -30,6 +31,7 @@ extern "C" {
 typedef enum {
     MG_POLICY_AUTO,        /* BLE when an mg client takes push-to-talk, else Wi-Fi */
     MG_POLICY_BLE_ONLY,    /* never Wi-Fi: BLE, else the offline queue, else nothing */
+    MG_POLICY_WIFI_FIRST,  /* Wi-Fi while Muse is reached there, else as AUTO */
     MG_POLICY_WIFI_ONLY,   /* always the existing Wi-Fi path, as without BLE audio */
 } mg_policy_t;
 
@@ -52,6 +54,7 @@ typedef struct {
     bool queue_enabled;      /* the audio_queue_enabled setting */
     bool unproven;           /* the client hasn't passed this connection's token proof (no bench switch) */
     bool held_ok;            /* a press may become a held live turn (set up: a proof key) */
+    bool wifi_up;            /* the session with Muse over Wi-Fi is up, not just Wi-Fi */
 } mg_route_inputs_t;
 
 mg_route_t mg_route_decide(mg_policy_t policy, const mg_route_inputs_t *in);

@@ -1,5 +1,6 @@
 /*
  * Copyright (c) Meta Platforms, Inc. and affiliates.
+ * Modified for muse-gadget-waveshare-175c by teaguexiao; see .github/CHANGES.md.
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -140,7 +141,15 @@ static const char *TAG = "muse_ui";
 #define METER_SEG_PX 9
 #define METER_GAP_PX 4
 #define RING_RANGE 1000
-#if CONFIG_MUSE_CJK_FONT_24
+#if CONFIG_MUSE_CJK_FONT_SC_24
+/* Muse, the level meter and the English captions stay where unscii-16 has
+ * them (PLACE_FONT); the 24 px Chinese text takes the room they leave. */
+#define CAPTION_W 256
+#define CAPTION_LINE_SPACE 4
+#define CAPTION_BOTTOM 179
+#define PLACE_FONT (&lv_font_unscii_16)
+#define PLACE_LINE_SPACE 2
+#elif CONFIG_MUSE_CJK_FONT_24
 #define CAPTION_W 384           /* 16 columns of the 24 px caption font, and the width replies wrap to */
 #define CAPTION_LINE_SPACE 4    /* 24 px glyphs on 28 px lines, 32 px line pitch */
 #define CAPTION_BOTTOM 193      /* 24 px two-line band's bottom, clear of the bottom key hint */
@@ -148,6 +157,10 @@ static const char *TAG = "muse_ui";
 #define CAPTION_W 256           /* 16 columns of unscii_16, the width reply captions wrap to */
 #define CAPTION_LINE_SPACE 2
 #define CAPTION_BOTTOM 179      /* a 466 px circle's; fine for rectangles */
+#endif
+#ifndef PLACE_FONT
+#define PLACE_FONT caption_font()   /* the font the face is laid out for */
+#define PLACE_LINE_SPACE CAPTION_LINE_SPACE
 #endif
 #define LATIN_BAND_MARGIN 26    /* a small screen's accented captions clear its button icons */
 #define LONG_MUSE_TOP 44        /* long layout: Muse's top, under the state and name rows, while a reply shows */
@@ -2345,7 +2358,11 @@ static void layout_read(int size)
     max_cols = s_w / cw;   /* columns of its widest letter: the page fills the screen's width */
 #endif
 #if CONFIG_MUSE_CJK_FONT_24
+#if CONFIG_MUSE_CJK_FONT_SC_24
+    int hangul_w = lv_font_get_glyph_width(caption_font(), 0x4E00, 0) * l->scale;   /* hanzi there */
+#else
     int hangul_w = lv_font_get_glyph_width(caption_font(), 0xAC00, 0) * l->scale;
+#endif
 #endif
     for (int c = 4; c <= max_cols && fits_across(c * cw, top, ring_in); c++) {
         int n = (read_bottom(c * cw, top, ring_in) - top + CAPTION_LINE_SPACE) / pitch;
@@ -2371,6 +2388,37 @@ static void layout_read(int size)
     ESP_LOGI(TAG, "read pages at text size %d: %d x %d", size, l->cols, l->lines);
 }
 
+#if CONFIG_MUSE_CJK_FONT_SC_24
+/* The heard reply's text in the 24 px font: two lines, as wide as fits
+ * between Muse's feet and the ring, in place of three of unscii-16. Muse
+ * stays where those put it. */
+static void fit_heard_text(answer_layout_t *l, int art_bottom, int ring_in)
+{
+    l->font = caption_font();
+    int hanzi = lv_font_get_glyph_width(l->font, 0x4E00, 0);
+    int pitch = lv_font_get_line_height(l->font) + CAPTION_LINE_SPACE;
+    int h = 2 * pitch - CAPTION_LINE_SPACE;
+    for (int c = 16; c >= 8; c--) {
+        int top = reply_bottom(c * hanzi, ring_in) - h;
+        if (c == 8 || (top >= art_bottom + 6 && fits_across(c * hanzi, top, ring_in))) {
+            set_reply_box(l, c, 2, top, hanzi, pitch);
+            break;
+        }
+    }
+}
+
+/* The caption under Muse at full size: English as ever, in unscii-16. The two
+ * lines' room holds one of 24 px, so Chinese goes on one, and a longer one
+ * slides along it. True for Chinese. */
+static bool fit_rest_caption(const char *text)
+{
+    bool cjk = muse_text_has_cjk(text);
+    lv_obj_set_style_text_font(s_caption_lbl, cjk ? caption_font() : PLACE_FONT, 0);
+    lv_label_set_long_mode(s_caption_lbl, cjk ? LV_LABEL_LONG_MODE_SCROLL_CIRCULAR : LV_LABEL_LONG_MODE_DOTS);
+    return cjk;
+}
+#endif
+
 /*
  * The answer layouts, both with Muse centred. Heard: Muse a size smaller,
  * where it was if there's room, over three lines at the bottom. Read: Muse
@@ -2386,9 +2434,9 @@ static void build_answer(lv_obj_t *face, int ring_in)
         int d = ring_in - spk_r - 4;   /* just inside the ring, even when swollen */
         spk_x = -(int)sqrtf((float)(d * d - spk_y * spk_y));
     }
-    const lv_font_t *font = caption_font();
+    const lv_font_t *font = PLACE_FONT;
     int cw = lv_font_get_glyph_width(font, 'M', ' ');
-    int pitch = lv_font_get_line_height(font) + CAPTION_LINE_SPACE;
+    int pitch = lv_font_get_line_height(font) + PLACE_LINE_SPACE;
 
     answer_layout_t *l = &s_answers[ANSWER_HEARD];
     int cell = s_canvas_px / MUSE_PX_W - 1;
@@ -2398,10 +2446,10 @@ static void build_answer(lv_obj_t *face, int ring_in)
     l->px = MUSE_PX_W * cell;
     l->y = s_big_y;
     l->align = LV_TEXT_ALIGN_CENTER;
-    int h = 3 * pitch - CAPTION_LINE_SPACE;
+    int h = 3 * pitch - PLACE_LINE_SPACE;
     int art_bottom = l->y + l->px / 2 - ART_BLANK_ROWS * cell;
     set_reply_box(l, CAPTION_W / cw, 3, reply_bottom(CAPTION_W, ring_in) - h, cw, pitch);
-#if CONFIG_MUSE_CJK_FONT_24
+#if CONFIG_MUSE_CJK_FONT_24 && !CONFIG_MUSE_CJK_FONT_SC_24
     for (int c = CAPTION_W / cw; c > l->cols; c--) {   /* CAPTION_W already spans 16 Hangul cells */
 #else
     for (int c = 24; c > l->cols; c--) {   /* wider if it still clears Muse */
@@ -2424,6 +2472,10 @@ static void build_answer(lv_obj_t *face, int ring_in)
     if (l->top < art_bottom + 6) {
         l->y -= art_bottom + 6 - l->top;   /* no room under Muse: it moves up */
     }
+#if CONFIG_MUSE_CJK_FONT_SC_24
+    fit_heard_text(l, art_bottom - (s_big_y - l->y), ring_in);
+    font = l->font;
+#endif
 
     s_ring_in = ring_in;
     l = &s_answers[ANSWER_READ];
@@ -2888,7 +2940,7 @@ static void build_screen(void)
      * whose blank bottom rows can tuck in behind the meter.
      */
     int ring_in = (s_w < s_h ? s_w : s_h) / 2 - 10;   /* the ring's inner edge */
-    int cap_h = 2 * lv_font_get_line_height(caption_font()) + CAPTION_LINE_SPACE;
+    int cap_h = 2 * lv_font_get_line_height(PLACE_FONT) + PLACE_LINE_SPACE;
     int cap_bottom = CAPTION_BOTTOM;
     if (muse_board->round) {
         cap_bottom = (int)sqrtf((float)(ring_in * ring_in - CAPTION_W * CAPTION_W / 4)) - 3;
@@ -3106,7 +3158,7 @@ static void build_screen(void)
     }
     /* Fixed height: a longer caption ends in dots rather than growing into the ring. */
     lv_obj_set_size(s_caption_lbl, rim_line_w(CAPTION_W, s_h / 2 + cap_top, s_h / 2 + cap_top + cap_h - 1), cap_h);
-    lv_obj_set_style_text_line_space(s_caption_lbl, CAPTION_LINE_SPACE, 0);
+    lv_obj_set_style_text_line_space(s_caption_lbl, PLACE_LINE_SPACE, 0);
     lv_label_set_long_mode(s_caption_lbl, LV_LABEL_LONG_MODE_DOTS);
     lv_obj_align(s_caption_lbl, LV_ALIGN_CENTER, 0, cap_top + cap_h / 2);
 
@@ -4187,6 +4239,21 @@ static void update_chrome(float now)
     }
     b.state = link >= MG_LINK_SESSION ? MUSE_BLE_CONNECTED : MUSE_BLE_ADVERTISING;
 #endif
+#if CONFIG_MUSE_CLASSIC_FACE
+    /* Where a press goes, as mg_voice_route() decides it: Wi-Fi's Ready, or the phone's when it takes it (on
+     * Wi-Fi that doesn't reach Muse too).
+     * The Bluetooth icon is the phone's app, bright once a press could go to it. */
+    mg_link_t link = mg_ble_link();
+    if (link == MG_LINK_READY && muse_voice_via_phone()) {
+        s_idle_name = "Via phone";
+    }
+    b.state = link == MG_LINK_READY ? MUSE_BLE_CONNECTED : link >= MG_LINK_CONNECTING ? MUSE_BLE_ADVERTISING : MUSE_BLE_OFF;
+    static muse_ble_state_t s_shown_ble = MUSE_BLE_OFF;
+    if (b.state != s_shown_ble) {
+        s_shown_ble = b.state;
+        lv_label_set_text(s_ble_icon, "");   /* its colour is set with its text */
+    }
+#endif
     const char *ble = b.state != MUSE_BLE_OFF ? LV_SYMBOL_BLUETOOTH : "";
     if (strcmp(ble, lv_label_get_text(s_ble_icon)) != 0) {
         lv_label_set_text(s_ble_icon, ble);
@@ -4802,6 +4869,13 @@ static void update_status(muse_mode_t mode, float now)
         }
         if (lbl == s_caption_lbl ? !s_small : !s_answers[answer].own_font) {
             lv_obj_set_style_text_font(lbl, caption_font_for(shown), 0);
+        }
+#endif
+#if CONFIG_MUSE_CJK_FONT_SC_24
+        if (lbl == s_caption_lbl && !s_home && fit_rest_caption(shown) && shown == caption) {
+            for (char *p = caption; *p; p++) {
+                if (*p == '\n') *p = ' ';   /* on its one line */
+            }
         }
 #endif
         if (lbl == s_caption_lbl && shown == caption) {
@@ -5606,7 +5680,9 @@ esp_err_t muse_ui_start(void)
     }
 
 #if MUSE_HOME_UI
+#if !CONFIG_MUSE_CLASSIC_FACE
     s_home = muse_board->touch && !s_small && !muse_board->epaper;
+#endif
 #endif
     muse_passcode_set_supported(s_home);   /* the passcode lock on the v1.0 home's panels (Settings > Passcode) */
     if (s_home) {

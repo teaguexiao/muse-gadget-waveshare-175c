@@ -1,5 +1,6 @@
 /*
  * Copyright (c) Meta Platforms, Inc. and affiliates.
+ * Modified for muse-gadget-waveshare-175c by teaguexiao; see .github/CHANGES.md.
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -80,6 +81,8 @@
 #include "vm_connect.h"
 #include "noise_control.h"
 #include "muse_server_hosts.h"
+#include "net_prefs.h"
+#include "wifi_route.h"
 #include "noise_device_key_attestation.h"
 #include "noise_device_key_auth.h"
 #include "noise_device_key_time.h"
@@ -161,6 +164,7 @@
 #include "mg_token_proof.h"
 #endif
 #if CONFIG_MUSE_GADGET_BLE_STANDALONE || CONFIG_MUSE_GADGET_BLE_AUDIO
+#include "mg_voice.h"
 #include "mg_ble.h"   // mg_ble_proof_clear_done in every BLE audio build, with or without the boot guard
 #endif
 
@@ -206,6 +210,8 @@ static const char *HEARTBEAT_TAG = "link.heartbeat";
      * 24LL * 60LL * 60LL * 1000000LL)
 #define PAIRING_CONFIRM_WINDOW_MS   (60 * 1000)
 #define PAIRING_CONFIRMED_IDLE_TIMEOUT_MS (120 * 1000)
+// How often a network's own gateway is asked while Muse isn't reached.
+#define WIFI_ROUTE_CHECK_US (15LL * 1000 * 1000)
 
 // OTA rollback: how long a freshly-installed (PENDING_VERIFY) image has to
 // reach the authenticated control WebSocket before the bootloader reverts it
@@ -538,6 +544,9 @@ static void note_vm_credentials_accepted(void) {
     }
 }
 
+static atomic_bool s_setup_has_gate;   // a setup from the phone holds the gate (provision_gate_take())
+static atomic_bool s_gate_gives_way;   // background work that gives way to one does (background_gate_take())
+
 static bool operation_gate_take(TickType_t wait_ticks, const char *operation) {
     if (s_operation_gate
         && xSemaphoreTake(s_operation_gate, wait_ticks) == pdTRUE) {
@@ -548,7 +557,54 @@ static bool operation_gate_take(TickType_t wait_ticks, const char *operation) {
 }
 
 static void operation_gate_give(void) {
+    atomic_store(&s_gate_gives_way, false);
+    atomic_store(&s_setup_has_gate, false);
     if (s_operation_gate) xSemaphoreGive(s_operation_gate);
+}
+
+// Setup from the phone goes first. From the pairing prompt until the setup
+// commits, fails for good or its phone goes, background work that talks to
+// Muse (token upkeep, reconnects, VM lookups) doesn't start, and what is
+// running gives way (vm_api_on_yield()): the phone picks a network meanwhile,
+// so the gate is free by the time its provision_v2 comes. Each step of the
+// setup renews the hold; one the phone leaves idle ends by itself, so a
+// stranger's prompt never keeps the gadget off Muse for good.
+#define SETUP_HOLD_S 180
+static atomic_uint s_setup_hold_until_s;   // uptime; 0: none
+static atomic_int s_setup_waiting;         // provision_gate_take()s waiting for the gate
+static atomic_bool s_person_waiting;       // so is a change made on the device (app_setup_gate_try())
+
+static void setup_hold_begin(void) {
+    atomic_store(&s_setup_hold_until_s, (unsigned)(esp_timer_get_time() / 1000000) + SETUP_HOLD_S);
+}
+
+static void setup_hold_end(void) {
+    atomic_store(&s_setup_hold_until_s, 0);
+}
+
+static bool setup_goes_first(void) {
+    if (atomic_load(&s_setup_waiting) > 0) return true;
+    unsigned until = atomic_load(&s_setup_hold_until_s);
+    return until && (unsigned)(esp_timer_get_time() / 1000000) < until
+           && link_pairing_session_generation() != 0;
+}
+
+// vm_api's calls under a background holder's gate end early for a setup; the
+// setup's own, made once it has the gate, never do.
+static bool background_gives_way(void) {
+    return atomic_load(&s_gate_gives_way) && (setup_goes_first() || atomic_load(&s_person_waiting));
+}
+
+// The gate for background work a setup may interrupt between two requests.
+static bool background_gate_take(TickType_t wait_ticks, const char *operation) {
+    if (setup_goes_first()) {
+        ESP_LOGI(TAG, "%s waits: the phone is setting the gadget up", operation);
+        return false;
+    }
+    if (atomic_load(&s_person_waiting)) return false;   // it has the gate within a second
+    if (!operation_gate_take(wait_ticks, operation)) return false;
+    atomic_store(&s_gate_gives_way, true);
+    return true;
 }
 
 // The gate if it's free now, quietly: for work that just waits for its next
@@ -765,8 +821,9 @@ static bool join_saved_network(const wifi_known_list_t *list, int k,
 
 // Whether setup has cancelled this join (s_join_cancels). Once seen it stays
 // seen, whatever setup does next.
+static atomic_bool s_wifi_unwanted;   // the person turned Wi-Fi off (app_wifi_want())
 static bool join_cancelled(bool *cancelled) {
-    if (atomic_load(&s_join_cancels) > 0) *cancelled = true;
+    if (atomic_load(&s_join_cancels) > 0 || atomic_load(&s_wifi_unwanted)) *cancelled = true;
     return *cancelled;
 }
 
@@ -959,22 +1016,30 @@ done:
 // ends its attempt or scan at once (wifi_mgr_cancel_join()); what is left is
 // the driver winding the attempt down, a second or two.
 #define PROVISION_GATE_WAIT_MS 6000
+// And for background work that talks to Muse: it starts nothing more, but the
+// request it has out is waited for (vm_api_on_yield()), which on a network
+// that answers nothing lasts its 15 s timeout, or a little over.
+#define PROVISION_GATE_REQUEST_WAIT_MS 25000
 
 // The operation gate for setup from the phone. Another setup operation (an
 // update, an unpair) refuses it as before; a background rejoin of the saved
 // networks is cancelled and waited out, since setup is about to join the
-// network the person just chose.
+// network the person just chose, and so is token upkeep or a reconnect to
+// Muse.
 static bool provision_gate_take(void) {
     if (!s_operation_gate) {
         ESP_LOGW(TAG, "BLE provision blocked; no operation gate");
         return false;
     }
-    if (xSemaphoreTake(s_operation_gate, 0) == pdTRUE) return true;
-    bool taken = false;
-    if (atomic_load(&s_background_join)) {
-        ESP_LOGI(TAG, "setup takes over from a background wifi join");
+    // Counted before the first try, so no background work starts from here on.
+    atomic_fetch_add(&s_setup_waiting, 1);
+    bool taken = xSemaphoreTake(s_operation_gate, 0) == pdTRUE;
+    bool gives_way = !taken && atomic_load(&s_gate_gives_way);
+    if (!taken && (gives_way || atomic_load(&s_background_join))) {
+        ESP_LOGI(TAG, "setup takes over from %s", gives_way ? "background work with Muse" : "a background wifi join");
+        int wait_ms = gives_way ? PROVISION_GATE_REQUEST_WAIT_MS : PROVISION_GATE_WAIT_MS;
         atomic_fetch_add(&s_join_cancels, 1);
-        for (int waited_ms = 0; !taken && waited_ms < PROVISION_GATE_WAIT_MS; waited_ms += 100) {
+        for (int waited_ms = 0; !taken && waited_ms < wait_ms; waited_ms += 100) {
             // Each pass, since the join may only now be starting a scan or an
             // attempt; and only while it is the one holding the gate, since
             // a second request for this setup must not cancel the first
@@ -984,6 +1049,8 @@ static bool provision_gate_take(void) {
         }
         atomic_fetch_sub(&s_join_cancels, 1);
     }
+    if (taken) atomic_store(&s_setup_has_gate, true);
+    atomic_fetch_sub(&s_setup_waiting, 1);
     if (!taken) ESP_LOGW(TAG, "BLE provision blocked; another setup operation is active");
     return taken;
 }
@@ -1557,6 +1624,16 @@ static bool s_owner_unpair_deferred, s_setup_unpaired_owner;
 // reason: why, for the phone (protocols/README.md, wifi_failed), as this
 // attempt found it, or "". Passed in, never read back from an earlier join: a
 // setup refused before it joined anything has its own.
+// A failed setup's words on the screen; other boards have their light and status for it.
+static void show_setup_failure(const char *status, const char *reason) {
+#if CONFIG_MUSE_ENABLED
+    muse_glue_setup_failed(status, reason);
+#else
+    (void)status;
+    (void)reason;
+#endif
+}
+
 static void setup_fail_for_session(const char *stage, const char *status, const char *reason,
                                    uint32_t session_generation) {
     // The link this setup ran on, read before anything lets it go: the disconnect below (a failure with no session)
@@ -1671,7 +1748,10 @@ static void setup_fail_for_session(const char *stage, const char *status, const 
     setup_stage_set("failed");
     ui_set_status(reported_status);
     led_status_set_state(LED_STATE_ERROR);
+    if (wifi_only) setup_hold_begin();   // the phone may try again on this session
+    else setup_hold_end();
     setup_window_lock_give();
+    show_setup_failure(reported_status, cleared ? reason : "");
     if (session_generation != 0) {
         ble_server_send_pairing_status_reason(reported_status, cleared ? reason : "",
                                               session_generation);
@@ -2747,7 +2827,7 @@ static void vm_auth_refresh_task(void *arg) {
 
     bool have_operation_gate = false;
     if (s_operation_gate) {
-        have_operation_gate = operation_gate_take(0, "VM credential refresh");
+        have_operation_gate = background_gate_take(0, "VM credential refresh");
         if (!have_operation_gate) {
             ESP_LOGI(TAG, "skipping VM credential refresh; another operation is active");
             finish_vm_auth_refresh_task();
@@ -2900,7 +2980,7 @@ static int64_t vm_wake_limited_wait_us(vm_wake_hold_t *hold, long retry_after_s)
 static void vm_wake_task(void *arg) {
     (void)arg;
     bool have_operation_gate = false;
-    if (s_operation_gate) have_operation_gate = operation_gate_take(0, "VM wake");
+    if (s_operation_gate) have_operation_gate = background_gate_take(0, "VM wake");
     if (!s_operation_gate || have_operation_gate) {
         char vm_id[128];
         char *access = noise_ctrl_is_running() && noise_ctrl_copy_vm_id(vm_id, sizeof(vm_id))
@@ -3269,6 +3349,7 @@ static bool provision_token_only_with_gate_held(const char *access_token,
     // writes once it has auth_ok stays (owner_data_sweep_before_answer()). Before anything shows the setup done.
     if (!sweep_before_answer(session_generation)) return false;
     setup_stage_set("done");
+    setup_hold_end();
     ui_set_status("auth_ok");
     led_status_set_state(LED_STATE_AUTH_OK);
     session_tokens_release();  // the old setup's device session has ended
@@ -3283,6 +3364,30 @@ static bool provision_token_only_with_gate_held(const char *access_token,
     return true;
 }
 #endif
+
+// provision_v2 found the gate held by something setup can't interrupt (an
+// unpair, an update). Nothing was touched: the last setup, its Wi-Fi and its
+// routes stay. The phone gets the status, then its session ends, so neither
+// it nor the screen waits on a setup that isn't running, and it can start
+// again at once. A second request while this phone's first still runs only
+// gets the status: that one's session goes on.
+static void provision_refused_busy(uint32_t session_generation) {
+    bool ours_runs = atomic_load(&s_setup_has_gate);
+    ble_server_send_pairing_status("error_operation_in_progress", session_generation);
+    if (ours_runs) return;
+    setup_window_lock_take();
+    bool current = link_pairing_session_is_current(session_generation);
+    if (current) {
+        setup_stage_set("failed");
+        ui_set_status("error_operation_in_progress");
+        led_status_set_state(LED_STATE_ERROR);
+        setup_hold_end();
+    }
+    setup_window_lock_give();
+    if (!current) return;
+    show_setup_failure("error_operation_in_progress", "");
+    ble_server_disconnect_pairing_session(session_generation);
+}
 
 static void on_provision(const char *ssid, const char *password,
                          wifi_known_auth_t auth,
@@ -3314,8 +3419,9 @@ static void on_provision(const char *ssid, const char *password,
     // A trial running from an earlier setup, by its network's name: a setup
     // that fails gives it back.
     char prior_trial[WIFI_KNOWN_SSID_MAX + 1] = "";
+    setup_hold_begin();   // this step's own time
     if (!provision_gate_take()) {
-        ble_server_send_pairing_status("error_operation_in_progress", session_generation);
+        provision_refused_busy(session_generation);
         return;
     }
     s_setup_wifi_out = s_setup_wifi_owed_now = false;   // none of this setup's yet
@@ -3643,6 +3749,7 @@ static void on_provision(const char *ssid, const char *password,
     mg_glue_setup_changed();   // the old key's token proof goes before the sweep: none writes after it
     if (!sweep_before_answer(session_generation)) goto done;   // as token-only provisioning does, before "done"
     setup_stage_set("done");
+    setup_hold_end();
     atomic_store(&s_setup_credentials_on_trial, false);   // committed: the pairing's now
     ui_set_status("auth_ok");
     led_status_set_state(LED_STATE_AUTH_OK);
@@ -3673,6 +3780,7 @@ static void on_provision(const char *ssid, const char *password,
     commit_setup_wifi(&wifi_before, vm_checked);
     joined = false;
     setup_stage_set("done");
+    setup_hold_end();
     atomic_store(&s_setup_credentials_on_trial, false);   // committed: the pairing's now
     ui_set_status("auth_ok");
     led_status_set_state(LED_STATE_AUTH_OK);
@@ -4793,7 +4901,7 @@ static void list_vms_task(void *arg) {
 
 static cJSON *list_vms_command(const char *request_id,
                                noise_ctrl_session_generation_t session_generation) {
-    if (s_operation_gate && !operation_gate_take(0, "device.list_vms")) {
+    if (s_operation_gate && !background_gate_take(0, "device.list_vms")) {
         return command_error("busy", "another operation is active");
     }
     size_t id_len = request_id ? strlen(request_id) : 0;
@@ -5515,6 +5623,7 @@ static void notify_pairing_confirmed(uint32_t session_generation) {
     }
     uint32_t generation = advance_confirm_generation_locked();
     setup_stage_set("confirmed");
+    setup_hold_begin();
     ui_set_status("pairing_confirmed");
     led_status_set_state(LED_STATE_WIFI_CONNECTING);
     setup_window_lock_give();
@@ -5696,6 +5805,7 @@ static void on_pairing_client_finished(uint32_t session_generation) {
     }
     uint32_t generation = advance_confirm_generation_locked();
     setup_stage_set("confirm");
+    setup_hold_begin();
     ui_set_status("confirm_required");
     led_status_set_state(LED_STATE_PAIRING_CONFIRM_REQUIRED);
     setup_window_lock_give();
@@ -5763,6 +5873,7 @@ static void leave_abandoned_setup(void) {
 #endif
 
 static void on_client_disconnected(void) {
+    setup_hold_end();
     atomic_fetch_and_explicit(
         &s_scan_refresh_flags,
         (unsigned)~SCAN_REFRESH_REPLY_PENDING,
@@ -6491,7 +6602,7 @@ static void muse_keep_vm_session(void) {
         return;
     }
     int64_t now = esp_timer_get_time();
-    if (now < next_try || !operation_gate_take(0, "Muse VM connect")) return;
+    if (now < next_try || !background_gate_take(0, "Muse VM connect")) return;
     led_status_set_state(LED_STATE_WIFI_CONNECTED);
     // Back from a nap: the same VM with the same token, without fetching the
     // VM list again, which took most of the 15 s to reconnect. A refused
@@ -6505,9 +6616,14 @@ static void muse_keep_vm_session(void) {
     connected = connected
                 || (ensure_access_token_ready_with_gate_held(false, true)
                     && connect_preferred_vm_with_gate_held(0));
-    ui_set_status(connected ? "auth_ok" : "auth_failed");
-    led_status_set_state(connected ? LED_STATE_AUTH_OK : LED_STATE_ERROR);
+    // Cut short for a setup: that's no failure to show over it, nor to back off from.
+    bool gave_way = !connected && background_gives_way();
+    if (!gave_way) {
+        ui_set_status(connected ? "auth_ok" : "auth_failed");
+        led_status_set_state(connected ? LED_STATE_AUTH_OK : LED_STATE_ERROR);
+    }
     operation_gate_give();
+    if (gave_way) return;
     if (!connected) {
         // From the attempt's end: in an outage the attempt itself (fetch
         // timeouts) outlasts the wait, and the next heartbeat would retry at once.
@@ -6574,9 +6690,25 @@ bool app_setup_gate_take(int wait_ms) {
 }
 
 // The Wi-Fi keeper's take, without the blocked warning: it retries every second and logs the wait once itself.
+// Busy with background work with Muse, that gives way: it starts no other
+// request, so the gate is free by a coming try. app_person_gate_done() once
+// nothing waits any more, whether or not it went through.
 bool app_setup_gate_try(void) {
-    return operation_gate_try();
+    bool taken = operation_gate_try();
+    atomic_store(&s_person_waiting, !taken);
+    return taken;
 }
+
+// Wi-Fi turned off or on by the person: off, a join under way ends now. Any task.
+void app_wifi_want(bool on) {
+    atomic_store(&s_wifi_unwanted, !on);
+    if (!on && atomic_load(&s_background_join)) wifi_mgr_cancel_join();
+}
+
+void app_person_gate_done(void) {
+    atomic_store(&s_person_waiting, false);
+}
+
 
 void app_setup_gate_give(void) {
     operation_gate_give();
@@ -6594,7 +6726,7 @@ static void leave_wifi_locked(void) {
 }
 
 bool app_wifi_nap(void) {
-    if (!operation_gate_take(0, "Muse Wi-Fi nap")) return false;
+    if (!app_setup_gate_try()) return false;
     leave_wifi_locked();
     operation_gate_give();
     return true;
@@ -6702,7 +6834,7 @@ static const vm_info_t *find_vm_by_id(const vm_info_t *vms, int count, const cha
 // StopWatch has no 8 KB internal block left once Wi-Fi and Link are up.
 static void vm_credentials_task(void *arg) {
     vm_credentials_request_t *req = arg;
-    if (config_is_provisioned() && operation_gate_take(pdMS_TO_TICKS(15000), "Muse VM lookup")) {
+    if (config_is_provisioned() && background_gate_take(pdMS_TO_TICKS(15000), "Muse VM lookup")) {
         vm_info_t vms[VM_API_MAX_VMS];
         char bound_vm_id[DEVICE_KEY_VM_ID_MAX + 1];
         config_device_key_state_t binding =
@@ -7362,6 +7494,10 @@ void app_run(void) {
     // start radios (and before a re-provisioning journal could restore what it
     // erases). Storage faults stay offline and retry without a reboot loop;
     // an empty namespace is a normal first boot, not a reset/read failure.
+#if CONFIG_MUSE_GADGET_BLE_AUDIO && CONFIG_MUSE_ENABLED && !CONFIG_MUSE_GADGET_BLE_STANDALONE
+    net_talk_t talk = net_prefs_talk();
+    if (talk != NET_TALK_DEFAULT) mg_voice_set_wifi_first(talk == NET_TALK_WIFI_FIRST);
+#endif
     while (!resume_owner_reset_at_boot()) {
         ESP_LOGE(TAG, "owner reset storage unavailable; keeping networking and setup stopped");
         vTaskDelay(pdMS_TO_TICKS(1000));
@@ -7449,6 +7585,7 @@ void app_run(void) {
     link_pairing_set_gadget(muse_bootguard_mode() == MUSE_BOOT_SAFE ? LINK_WIFI_NONE : LINK_WIFI_OPTIONAL, true);
 #endif
     daily_wake_boot();   // why it woke, before the panel decides whether to redraw
+    vm_api_on_yield(background_gives_way);
     vm_api_set_sdk_token(identity_sdk_token());
 #if CONFIG_GADGET_SDK_TOKEN_CONSOLE && !CONFIG_MUSE_ENABLED
     // Muse boards' own console takes the command (muse_glue_start).
@@ -7935,21 +8072,28 @@ void app_run(void) {
                 persist_connected_wifi_channel();
             }
             if (config_is_provisioned()) {
+#if CONFIG_MUSE_ENABLED
+                // Before the VM connect, which on a network that doesn't reach
+                // Muse takes a minute: what the person changes meanwhile (Wi-Fi
+                // off, a network, its gateway) doesn't wait for it.
+                muse_glue_link_ready();
+#endif
                 ESP_LOGI(TAG, "found device credentials in NVS, fetching leased VM");
-                bool connected = false;
-                if (operation_gate_take(portMAX_DELAY, "boot VM connect")) {
+                bool connected = false, gave_way = setup_goes_first();
+                if (background_gate_take(portMAX_DELAY, "boot VM connect")) {
                     // Was `true` (force a refresh on every boot). Now lazy: use
                     // the stored token and let the 401 path below refresh it if
                     // the server disagrees.
                     if (ensure_access_token_ready_with_gate_held(false, true)) {
                         connected = connect_preferred_vm_with_gate_held(0);
                     }
+                    gave_way = !connected && background_gives_way();
                     operation_gate_give();
                 }
                 if (connected) {
                     ui_set_status("auth_ok");
                     led_status_set_state(LED_STATE_AUTH_OK);
-                } else {
+                } else if (!gave_way) {   // a setup's screen stays; the heartbeat connects after it
                     ui_set_status("auth_failed");
                     led_status_set_state(LED_STATE_ERROR);
                 }
@@ -8027,10 +8171,28 @@ void app_run(void) {
         // It also retries a keyed device's bound VM once its backoff is due,
         // after fetch_vms left that VM out.
         if (wifi_mgr_is_connected() && config_is_provisioned()
-            && operation_gate_take(0, "device token maintenance")) {
+            && background_gate_take(0, "device token maintenance")) {
             ensure_access_token_ready_with_gate_held(false, true);
             retry_bound_vm_if_due_with_gate_held();
             operation_gate_give();
+        }
+
+        // A network with a gateway of its own that Muse isn't reached through:
+        // whether it's that gateway, said once on the screen and in the log.
+        static int64_t s_route_check_due_us;
+        bool stuck = wifi_mgr_is_connected() && !noise_ctrl_is_connected();
+        if (!stuck) {
+            s_route_check_due_us = esp_timer_get_time() + WIFI_ROUTE_CHECK_US;
+            if (wifi_route_health() != WIFI_ROUTE_OK && wifi_mgr_is_connected()) (void)wifi_route_check();
+        } else if (esp_timer_get_time() >= s_route_check_due_us) {
+            wifi_route_health_t was = wifi_route_health(), health = wifi_route_check();
+            s_route_check_due_us = esp_timer_get_time() + WIFI_ROUTE_CHECK_US;
+#if CONFIG_MUSE_ENABLED
+            if (health != was && health != WIFI_ROUTE_OK) muse_glue_gateway_down(health);
+#else
+            (void)was;
+            (void)health;
+#endif
         }
 
         // Reconcile the data-plane view with the tunnel's real state. The tunnel

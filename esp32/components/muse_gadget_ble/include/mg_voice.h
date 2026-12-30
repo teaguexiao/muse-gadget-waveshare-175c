@@ -1,5 +1,6 @@
 /*
  * Copyright (c) Meta Platforms, Inc. and affiliates.
+ * Modified for muse-gadget-waveshare-175c by teaguexiao; see .github/CHANGES.md.
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -57,8 +58,13 @@ extern "C" {
 #define MG_VOICE_ENCODER_STACK 0
 #endif
 
-/* wifi_ready: the existing path could start a turn now. */
-mg_route_t mg_voice_route(bool wifi_ready);
+/* wifi_ready: the existing path could start a turn now; wifi_up: its session with Muse is up, so it would get there. */
+mg_route_t mg_voice_route(bool wifi_ready, bool wifi_up);
+/* Whether an utterance decided now would go live to the phone; nothing is logged. */
+bool mg_voice_to_phone(bool wifi_ready, bool wifi_up);
+/* Which goes first where the build lets both (neither BLE nor Wi-Fi only): the owner's choice, any task. */
+void mg_voice_set_wifi_first(bool wifi_first);
+bool mg_voice_wifi_first(void);
 
 /* Every press and release, whatever the route: an mg client that's ready
  * gets [gesture]. False if it didn't go. */

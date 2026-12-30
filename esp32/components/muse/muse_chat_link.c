@@ -1,5 +1,6 @@
 /*
  * Copyright (c) Meta Platforms, Inc. and affiliates.
+ * Modified for muse-gadget-waveshare-175c by teaguexiao; see .github/CHANGES.md.
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -1475,6 +1476,16 @@ const char *muse_chat_state_name(muse_chat_state_t state)
 bool muse_chat_ready(void)
 {
     return s_events && muse_link_vm_linked() && muse_wifi_connected() && muse_link_req_ready();
+}
+
+bool muse_chat_up(void)
+{
+    return muse_chat_ready();
+}
+
+int muse_chat_turn_withdraw(void)
+{
+    return 0;   /* the note goes up as it's recorded, over Link: it stays there */
 }
 
 /* muse_chat_turn_guard(): here the note goes up on the voice task as it's recorded, and the guard is asked before

@@ -1,5 +1,6 @@
 /*
  * Copyright (c) Meta Platforms, Inc. and affiliates.
+ * Modified for muse-gadget-waveshare-175c by teaguexiao; see .github/CHANGES.md.
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -51,9 +52,24 @@ static const char *TAG = "mg.voice";
 #define POLICY MG_POLICY_BLE_ONLY   /* standalone: there's no Wi-Fi path */
 #elif CONFIG_MUSE_GADGET_BLE_ROUTE_WIFI_ONLY
 #define POLICY MG_POLICY_WIFI_ONLY
+#elif CONFIG_MUSE_GADGET_BLE_ROUTE_WIFI_FIRST
+#define POLICY MG_POLICY_WIFI_FIRST
 #else
 #define POLICY MG_POLICY_AUTO
 #endif
+static volatile mg_policy_t s_policy = POLICY;
+
+void mg_voice_set_wifi_first(bool wifi_first)
+{
+    if (POLICY == MG_POLICY_AUTO || POLICY == MG_POLICY_WIFI_FIRST) {
+        s_policy = wifi_first ? MG_POLICY_WIFI_FIRST : MG_POLICY_AUTO;
+    }
+}
+
+bool mg_voice_wifi_first(void)
+{
+    return s_policy == MG_POLICY_WIFI_FIRST;
+}
 
 static mg_encoder_t *s_enc;
 static _Atomic(mg_route_t) s_route = MG_ROUTE_NONE;   /* the voice task writes it; any task reads it */
@@ -80,7 +96,7 @@ static void *big_alloc(size_t n)
     return p ? p : heap_caps_malloc(n, MALLOC_CAP_8BIT);
 }
 
-mg_route_t mg_voice_route(bool wifi_ready)
+static mg_route_t decide(bool wifi_ready, bool wifi_up)
 {
     if (!mg_active()) {
         /* As if the option were off; standalone has nowhere else to send it. */
@@ -89,7 +105,7 @@ mg_route_t mg_voice_route(bool wifi_ready)
 #if MG_STANDALONE
     wifi_ready = false;
 #endif
-    mg_route_inputs_t in = { .wifi_ready = wifi_ready };
+    mg_route_inputs_t in = { .wifi_ready = wifi_ready, .wifi_up = wifi_up };
     mg_lock();
     const mg_proto_t *p = mg_proto_get();
     mg_queue_t *q = mg_queue_get();
@@ -109,9 +125,19 @@ mg_route_t mg_voice_route(bool wifi_ready)
         in.held_ok = mg_codec_format(mg_data_type_audio_sbc, &sbc) &&
                      mg_ble_can_hold((size_t)sbc.frame_bytes * (MG_HELD_TURN_MIN_HOLD_MS * 1000u / sbc.frame_us));
     }
-    mg_route_t r = mg_route_decide(POLICY, &in);
-    ESP_LOGI(TAG, "press goes to %s", mg_route_name(r));
+    return mg_route_decide(s_policy, &in);
+}
+
+mg_route_t mg_voice_route(bool wifi_ready, bool wifi_up)
+{
+    mg_route_t r = decide(wifi_ready, wifi_up);
+    ESP_LOGI(TAG, "press goes to %s%s", mg_route_name(r), wifi_ready && !wifi_up ? " (Muse not reached over Wi-Fi yet)" : "");
     return r;
+}
+
+bool mg_voice_to_phone(bool wifi_ready, bool wifi_up)
+{
+    return mg_active() && decide(wifi_ready, wifi_up) == MG_ROUTE_BLE;
 }
 
 bool mg_voice_gesture(bool down)

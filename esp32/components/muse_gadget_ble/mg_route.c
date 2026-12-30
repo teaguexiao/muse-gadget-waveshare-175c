@@ -1,5 +1,6 @@
 /*
  * Copyright (c) Meta Platforms, Inc. and affiliates.
+ * Modified for muse-gadget-waveshare-175c by teaguexiao; see .github/CHANGES.md.
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -21,6 +22,11 @@
 mg_route_t mg_route_decide(mg_policy_t policy, const mg_route_inputs_t *in)
 {
     if (!in || policy == MG_POLICY_WIFI_ONLY) {
+        return MG_ROUTE_WIFI;
+    }
+    /* Joined to Wi-Fi isn't Muse in reach: until its session is up (a boot, a network that doesn't get there), a
+     * phone that can take the press does. */
+    if (policy == MG_POLICY_WIFI_FIRST && in->wifi_ready && in->wifi_up) {
         return MG_ROUTE_WIFI;
     }
     bool ble = in->client_connected && in->client_ready && in->ptt_enabled && !in->unproven;

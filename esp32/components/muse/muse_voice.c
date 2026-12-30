@@ -1,5 +1,6 @@
 /*
  * Copyright (c) Meta Platforms, Inc. and affiliates.
+ * Modified for muse-gadget-waveshare-175c by teaguexiao; see .github/CHANGES.md.
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -324,10 +325,10 @@ _Static_assert(PRE_CHUNKS * MUSE_AUDIO_CHUNK * 1000 / MUSE_AUDIO_RATE >= HOLD_MS
 /* Tried until Muse has it (muse_resend.h); the oldest makes room for a new one. */
 #define HELD_MAX CONFIG_MUSE_RESEND_NOTES_MAX
 #define HELD_BYTES ((size_t)CONFIG_MUSE_RESEND_NOTES_KB * 1024)
-#define MAY_HAVE_IT "MAY HAVE SENT - SEE MUSE APP"
 #else
 #define HELD_MAX 4
 #endif
+#define MAY_HAVE_IT "MAY HAVE SENT - SEE MUSE APP"
 #define HELD_TRIES 8                            /* then a saved note is dropped */
 #define HELD_POLL_MS 5000                       /* resting with notes saved: check for Wi-Fi this often */
 #define HELD_KEEP_US (30LL * 60 * 1000000)      /* muse_voice_notes_waiting() */
@@ -1419,6 +1420,65 @@ static bool record(bool seeded, bool barge_in, size_t *held, char *why, size_t c
 
 static void go_idle(const char *caption);
 
+/* ---- Wi-Fi or the phone ---- */
+
+/* The Wi-Fi path can try a turn: not once the person has turned Wi-Fi off, though it may still be winding down. */
+__attribute__((unused)) static bool wifi_talks(void)
+{
+    return muse_chat_ready() && muse_settings_wifi_on();
+}
+
+#if CONFIG_MUSE_GADGET_BLE_AUDIO
+bool muse_voice_via_phone(void)
+{
+    return mg_voice_to_phone(wifi_talks(), wifi_talks() && muse_chat_up());
+}
+#endif
+
+#if HOLD_NOTES
+#if CONFIG_MUSE_GADGET_BLE_AUDIO
+#define PHONE_RETRY_US (5LL * 1000 * 1000)
+static int64_t s_phone_not_before_us;   /* the phone refused a saved note: not again before then */
+
+static bool phone_next(void)
+{
+    return esp_timer_get_time() >= s_phone_not_before_us && muse_voice_via_phone();
+}
+
+/* The oldest saved note goes to the phone: it's what takes a press now, and Muse can't have the note already. */
+static bool held_for_phone(void)
+{
+    return s_held_count && !muse_state_asleep() &&
+#if !CONFIG_MUSE_RESEND_NOTES   /* a note Muse failed may have reached it: only with it is that told apart */
+           !s_held[0].tries &&
+#endif
+           phone_next();
+}
+#endif
+
+/* The note goes to the phone instead: Muse isn't reached over Wi-Fi and the phone can take it. The turn is taken back
+ * first, so it's never sent twice. False: it goes on over Wi-Fi. s_taken: how that went (muse_chat_turn_withdraw). */
+static int s_taken;
+static bool taken_for_phone(void)
+{
+#if CONFIG_MUSE_GADGET_BLE_AUDIO
+    if (muse_chat_up() || !phone_next()) {
+        return false;
+    }
+    s_taken = muse_chat_turn_withdraw();
+    if (s_taken) {
+        ESP_LOGI(TAG, "Muse isn't reached over Wi-Fi; %s", s_taken > 0 ? "the note goes to the phone"
+                                                                         : "the note went at the last moment");
+    }
+    return s_taken != 0;
+#else
+    return false;
+#endif
+}
+
+#endif
+
+
 /*
  * Plays Muse's reply as it arrives, with its text as the caption. Returns
  * true if interrupted by a new press. *delivered: the VM has the note.
@@ -1500,6 +1560,14 @@ static bool chat_reply(bool *delivered, const char *opening, bool note)
                 break;
             }
         }
+#if HOLD_NOTES
+        if (note && !*delivered && taken_for_phone()) {
+            atomic_store(&s_reply_waiting, false);
+            muse_state_set_level(0);
+            muse_wakeword_set_playback(false);
+            return false;
+        }
+#endif
         if (got_event(MUSE_PTT_DOWN)) {
             ESP_LOGI(TAG, "reply interrupted");
             atomic_store(&s_reply_waiting, false);
@@ -2032,6 +2100,9 @@ static feed_t feed_rest(const int16_t *pcm, size_t frames, size_t *sent, bool yi
         if (wake_owned && hands_free_off()) {
             return FEED_FAILED;   /* listening turned off: nothing more goes, no commit */
         }
+        if (!wake_owned && taken_for_phone()) {
+            return FEED_FAILED;
+        }
         if (atomic_load(&s_notes_owner) != owner) {
             return FEED_FAILED;   /* another account now: no commit, and the note goes with its owner */
         }
@@ -2222,6 +2293,11 @@ static bool held_due(void)
 {
     static bool was_ready = true;
     drop_earlier_owners();
+#if CONFIG_MUSE_GADGET_BLE_AUDIO
+    if (held_for_phone()) {
+        return true;
+    }
+#endif
     if (!s_held_count) {
         was_ready = true;
         s_waiting = false;
@@ -2258,6 +2334,7 @@ static bool finish_note(void)
     if (s_rec) {
         bool fed = false, interrupted = false;
         delivered = false;
+        s_taken = 0;
         if (s_live && s_sent == s_rec_n && !hands_free_off()) {
             muse_chat_turn_end();   /* before the chirp, which takes ~90 ms */
             fed = true;
@@ -2272,8 +2349,19 @@ static bool finish_note(void)
                 muse_chat_turn_cancel();
             }
         }
+        s_taken = fed ? 0 : s_taken;
         if (fed) {
             interrupted = chat_reply(&delivered, "Sending voice note", true);
+        }
+        if (s_taken > 0 && !hands_free_off()) {
+            hold_rec(false);   /* the loop's next pass gives it to the phone (held_for_phone()) */
+            muse_state_set_caption("Sending through your phone");
+            return false;
+        }
+        if (s_taken < 0) {
+            drop_rec();
+            go_idle(MAY_HAVE_IT);
+            return false;
         }
         if (delivered || interrupted || hands_free_off()) {
             drop_rec();   /* a hands-free note whose listening was turned off is never kept */
@@ -3102,6 +3190,53 @@ static void mg_turn(mg_route_t route, bool from_client, bool barge_in, bool wake
     }
     s_face_playing = false;   /* face_update picks up playback again */
 }
+
+#if HOLD_NOTES
+/*
+ * The oldest saved note, whole, to the phone's Muse app as a talk turn of its own; the reply comes from there. Once
+ * any of it has gone it counts as sent: cut short (the phone left), the app may have it, so it isn't sent again.
+ */
+static void send_held_to_phone(void)
+{
+    held_note_t *h = &s_held[0];
+    if (h->owner != atomic_load(&s_notes_owner)) {
+        drop_earlier_owners();
+        return;
+    }
+    ESP_LOGI(TAG, "sending a saved note through the phone: %.1fs, from %llds ago", (double)h->frames / MUSE_AUDIO_RATE,
+             (long long)((esp_timer_get_time() - h->at_us) / 1000000));
+    muse_state_set_own_turn(true);
+    muse_state_set_mode(MUSE_MODE_THINKING);
+    muse_state_set_caption("Sending through your phone");
+    gesture_down();
+    if (!mg_voice_begin(MG_ROUTE_BLE, false)) {
+        gesture_up();
+        s_phone_not_before_us = esp_timer_get_time() + PHONE_RETRY_US;
+        go_idle("Saved, will try again");
+        return;
+    }
+    size_t at = 0;
+    while (at < h->frames) {
+        size_t n = h->frames - at < MUSE_AUDIO_CHUNK ? h->frames - at : MUSE_AUDIO_CHUNK;
+        if (!mg_voice_audio(h->pcm + at, n)) {
+            break;
+        }
+        at += n;
+        vTaskDelay(pdMS_TO_TICKS(10));   /* twice as fast as it was said: what the link and the app keep up with */
+    }
+    bool whole = at >= h->frames;
+    gesture_up();
+    mg_voice_end(true);
+    drop_oldest();
+    if (!whole) {
+        ESP_LOGW(TAG, "the phone took only %.1fs of it; not sending it again", (double)at / MUSE_AUDIO_RATE);
+        go_idle(MAY_HAVE_IT);
+        return;
+    }
+    s_face_pending = -1;
+    face_show(FACE_THINKING);
+}
+#endif
 #endif
 
 /*
@@ -3578,6 +3713,15 @@ static void voice_task(void *arg)
             /* A press goes first: send_held() leaves it queued and returns
              * without backing off, so retrying before it's read would spin. */
             if (held_due() && !press_waiting()) {
+#if CONFIG_MUSE_GADGET_BLE_AUDIO
+                if (held_for_phone()) {
+                    claim_turn();   /* as a press's turn: the app's reply waits for its end, never refused */
+                    AT("a saved note to the phone");
+                    send_held_to_phone();
+                    pre_reset();
+                    continue;
+                }
+#endif
                 set_resting(false);   /* full power while it goes, even asleep */
                 muse_wifi_power(MUSE_WIFI_FULL);
                 claim_audio(true);
@@ -3812,7 +3956,7 @@ static void voice_task(void *arg)
         /* The voice transport, picked at the press: the BLE client, the
          * offline queue, or Muse over Wi-Fi. With none the mic never opens. */
         /* A wake word turn is a voice note to Muse over Wi-Fi, never a client's. */
-        mg_route_t route = synthetic ? MG_ROUTE_WIFI : mg_voice_route(muse_chat_ready());
+        mg_route_t route = synthetic ? MG_ROUTE_WIFI : mg_voice_route(wifi_talks(), muse_chat_up());
         if (route == MG_ROUTE_NONE) {
             pending_down = false;
             muse_input_clear_call_pending(s_press_mark);

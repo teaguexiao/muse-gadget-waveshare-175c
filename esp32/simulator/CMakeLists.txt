@@ -399,6 +399,24 @@ if(BUILD_TESTING AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_simulator.py
         set_tests_properties(muse_chinese_captions_${zh} PROPERTIES
             ENVIRONMENT "SDL_VIDEODRIVER=dummy;SDL_AUDIODRIVER=dummy;MUSE_SIM_BOARD=w175" TIMEOUT 60)
     endforeach()
+    # Muse's place on the 1.75C's Wi-Fi face in each state: the same without a CJK font and with the 24 px one.
+    foreach(zh none 24)
+        add_executable(muse_place_${zh}_test tests/muse_place_harness.c ${caption_sources}
+            $<$<STREQUAL:${zh},24>:${MUSE_COMPONENT_DIR}/fonts/muse_font_cjk_sc_24.c>)
+        target_include_directories(muse_place_${zh}_test PRIVATE ${caption_includes})
+        target_link_libraries(muse_place_${zh}_test PRIVATE ${caption_libraries})
+        target_compile_options(muse_place_${zh}_test PRIVATE ${caption_compile_options})
+        target_compile_definitions(muse_place_${zh}_test PRIVATE
+            $<$<STREQUAL:${zh},24>:CONFIG_MUSE_CJK_FONT=1>
+            $<$<STREQUAL:${zh},24>:CONFIG_MUSE_CJK_FONT_24=1>
+            $<$<STREQUAL:${zh},24>:CONFIG_MUSE_CJK_FONT_SC_24=1>)
+        if(MUSE_SIM_SANITIZERS)
+            target_link_options(muse_place_${zh}_test PRIVATE -fsanitize=address,undefined -fno-omit-frame-pointer)
+        endif()
+        add_test(NAME muse_place_${zh} COMMAND muse_place_${zh}_test)
+        set_tests_properties(muse_place_${zh} PROPERTIES
+            ENVIRONMENT "SDL_VIDEODRIVER=dummy;SDL_AUDIODRIVER=dummy;MUSE_SIM_BOARD=w175" TIMEOUT 60)
+    endforeach()
     # The StopWatch's rim hints at each Settings > Display > Rotation row, on the v1.0 home and the classic face.
     add_executable(muse_rim_hints_test tests/rim_hints_harness.c ${caption_sources})
     target_include_directories(muse_rim_hints_test PRIVATE ${caption_includes})

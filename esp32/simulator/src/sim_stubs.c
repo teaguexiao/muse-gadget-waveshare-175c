@@ -1,5 +1,6 @@
 /*
  * Copyright (c) Meta Platforms, Inc. and affiliates.
+ * Modified for muse-gadget-waveshare-175c by teaguexiao; see .github/CHANGES.md.
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -184,6 +185,7 @@ muse_battery_level_t muse_battery_low_level(void) { return MUSE_BATTERY_LEVEL_OK
 bool muse_battery_drain(const muse_battery_t *b, int *rate10, int *full_h) { (void)b; (void)rate10; (void)full_h; return false; }
 float muse_voice_monitor_db(void) { return -60.0f; }
 void muse_voice_request_chirp(void) {}
+__attribute__((weak)) bool muse_voice_via_phone(void) { return false; }   /* no phone here: Wi-Fi's label */
 void muse_voice_set_monitor(bool on) { (void)on; }
 
 /* ---- input ---- */

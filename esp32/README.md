@@ -297,6 +297,11 @@ and logged. In SAFE mode, where Wi-Fi is off, all of these answer
 the number of leases since boot, and whether Muse's servers resolve and accept
 a verified TLS connection. `>net.renew` renews the DHCP lease now.
 
+On a build with musegadgets BLE beside Wi-Fi, `>talk_first=wifi` or
+`>talk_first=phone` picks which a talk press uses where both reach Muse
+(`>talk_first` reports it), kept the same way. Wi-Fi first still gives a press
+to the phone while Muse isn't reached over Wi-Fi.
+
 The encrypted BLE `provision_v2` object optionally accepts the same `proxy`
 object. An absent field preserves the saved setting for that SSID, unless the
 network changed between secured and not (open or OWE now, or the reverse): a

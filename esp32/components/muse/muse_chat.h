@@ -1,5 +1,6 @@
 /*
  * Copyright (c) Meta Platforms, Inc. and affiliates.
+ * Modified for muse-gadget-waveshare-175c by teaguexiao; see .github/CHANGES.md.
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -85,6 +86,13 @@ void muse_chat_set_resting(bool resting);
 
 /* Token set and Wi-Fi up: a press can start a turn. */
 bool muse_chat_ready(void);
+/* Muse is really in reach over Wi-Fi: its session is up (or was closed for being idle, with Link's still up), where
+ * muse_chat_ready() only says a turn may try. Any task. */
+bool muse_chat_up(void);
+/* Takes back the voice turn now going up, for another way to Muse to send it whole: 1, none of it counts and none
+ * will; 0, Muse may have it already, so it goes on; -1, it went at this very moment, so there's no telling (the turn
+ * is over). Voice task only. */
+int muse_chat_turn_withdraw(void);
 
 /* Press: connects if needed and starts streaming speech to the VM. */
 void muse_chat_turn_begin(void);

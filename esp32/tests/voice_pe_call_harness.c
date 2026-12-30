@@ -1,5 +1,6 @@
 /*
  * Copyright (c) Meta Platforms, Inc. and affiliates.
+ * Modified for muse-gadget-waveshare-175c by teaguexiao; see .github/CHANGES.md.
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -181,6 +182,8 @@ static bool s_ended;
 
 void muse_chat_start(void) {}
 bool muse_chat_ready(void) { return true; }
+bool muse_chat_up(void) { return true; }
+int muse_chat_turn_withdraw(void) { return 0; }
 static bool (*s_turn_guard)(void);   /* muse_chat_turn_guard: what the session asks before each part */
 void muse_chat_turn_begin(void) { s_turn_guard = NULL; }
 void muse_chat_turn_guard(bool (*wanted)(void)) { s_turn_guard = wanted; }
@@ -260,9 +263,10 @@ static mg_policy_t s_policy = MG_POLICY_AUTO;
 static bool s_client;
 static int s_mg_begins, s_mg_ends;
 static mg_route_t s_mg_route = MG_ROUTE_NONE;
-mg_route_t mg_voice_route(bool wifi_ready)
+bool mg_voice_to_phone(bool wifi_ready, bool wifi_up) { (void)wifi_ready; (void)wifi_up; return false; }
+mg_route_t mg_voice_route(bool wifi_ready, bool wifi_up)
 {
-    mg_route_inputs_t in = { .wifi_ready = wifi_ready, .client_connected = s_client, .client_ready = s_client,
+    mg_route_inputs_t in = { .wifi_ready = wifi_ready, .wifi_up = wifi_up, .client_connected = s_client, .client_ready = s_client,
                              .ptt_enabled = s_client };
     return mg_route_decide(s_policy, &in);
 }

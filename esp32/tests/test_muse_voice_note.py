@@ -1,4 +1,5 @@
 # Copyright (c) Meta Platforms, Inc. and affiliates.
+# Modified for muse-gadget-waveshare-175c by teaguexiao; see .github/CHANGES.md.
 #
 # Licensed under the Apache License, Version 2.0 (the "License");
 # you may not use this file except in compliance with the License.
@@ -243,7 +244,7 @@ static size_t sent_len, part_len[256], nparts;
 static bool part_end[256];
 /* A cancel: the generation moves once cancel_after parts have gone (-1 never), as a press or
  * listening turned off does while the note goes up. */
-static std::atomic<uint32_t> s_gen{0};
+static std::atomic<uint32_t> s_gen{0}, s_committed{0};
 static long cancel_after = -1;
 __attribute__((unused)) static void turn_finish(void) { s_turn.phase = P_IDLE; }
 static bool send_body(int64_t id, const uint8_t *data, size_t len, bool end_body)
@@ -451,6 +452,17 @@ typedef struct fake_stream *StreamBufferHandle_t;
         # A guard that stays yes changes nothing.
         self.assert_sent(self.record(pcm, len(pcm), guard_no_after=10 ** 6), pcm)
 
+    def test_a_note_taken_back_is_never_finished(self):
+        # muse_chat_turn_withdraw() cancels, then looks at s_committed; the session says s_committed, then looks for a
+        # cancel: whichever comes first, a note reported taken back never has its end sent.
+        source = (ROOT / "components/muse/muse_chat_session.cpp").read_text()
+        end = source[source.index("static bool record_note(void)"):]
+        said = end.index("s_committed = s_turn.gen;")
+        looked = end.index("if (s_turn.gen != s_gen.load()) {", said)
+        self.assertLess(looked, end.index("send_note_part(true)", said))
+        back = source[source.index('extern "C" int muse_chat_turn_withdraw(void)'):]
+        self.assertLess(back.index("muse_chat_turn_cancel();"), back.index("return s_committed == gen ? -1 : 1;"))
+
     def test_twenty_second_cap_ends_the_note(self):
         # 30000-byte polls put more than the cap in the backlog at once.
         pcm = pcm_bytes(20 * self.MIC + 3200, 6)
@@ -464,7 +476,7 @@ PHOTO_HEAD = b'"},{"type":"image","mime_type":"image/jpeg","filename":"photo.jpg
 CHAT_PART = 16 * 1024
 
 PHOTO_DRIVER = r"""
-static std::atomic<uint32_t> s_gen{5};
+static std::atomic<uint32_t> s_gen{5}, s_committed{0};
 
 /* The photo is malloc'd, as the camera's is: a free of it is counted. */
 static char *photo;

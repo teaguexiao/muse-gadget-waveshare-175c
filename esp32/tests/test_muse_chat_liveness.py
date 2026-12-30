@@ -1,4 +1,5 @@
 # Copyright (c) Meta Platforms, Inc. and affiliates.
+# Modified for muse-gadget-waveshare-175c by teaguexiao; see .github/CHANGES.md.
 #
 # Licensed under the Apache License, Version 2.0 (the "License");
 # you may not use this file except in compliance with the License.
@@ -85,7 +86,7 @@ struct conn_t {
 enum { MUSE_CHAT_TESTING, MUSE_CHAT_REACHABLE, MUSE_CHAT_UNREACHABLE };
 static constexpr bool kNoNet = false;
 static conn_t s_conn;
-static bool s_connected, s_vm_direct;
+static bool s_connected, s_vm_direct, s_idle_closed;
 static struct { char vm_id[8]; } s_vm;
 static int64_t clock_us;
 static int64_t now_us() { return clock_us; }

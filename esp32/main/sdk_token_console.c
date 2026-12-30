@@ -43,6 +43,10 @@
 #include "wifi_known.h"
 #include "wifi_mgr.h"
 #include "wifi_route.h"
+#if CONFIG_MUSE_GADGET_BLE_AUDIO
+#include "mg_voice.h"
+#include "net_prefs.h"
+#endif
 #include "net_check.h"
 #include "network_proxy_tls.h"
 #if CONFIG_MUSE_ENABLED
@@ -114,6 +118,29 @@ static bool route_command(const char *line) {
     return true;
 }
 
+#if CONFIG_MUSE_GADGET_BLE_AUDIO && CONFIG_MUSE_ENABLED && !CONFIG_MUSE_GADGET_BLE_STANDALONE
+// talk_first=wifi|phone: which a talk press tries first where both reach
+// Muse, kept across restarts and pairings; talk_first alone reports it.
+static bool talk_first_command(const char *line) {
+    if (strncmp(line, "talk_first", 10) || (line[10] && line[10] != '=')) return false;
+    if (line[10]) {
+        bool phone = !strcmp(line + 11, "phone");
+        if (!phone && strcmp(line + 11, "wifi")) {
+            printf("@talk_first error invalid\n");
+        } else if (!net_prefs_set_talk(phone ? NET_TALK_PHONE_FIRST : NET_TALK_WIFI_FIRST)) {
+            printf("@talk_first error storage\n");
+        } else {
+            mg_voice_set_wifi_first(!phone);
+            printf("@talk_first saved\n");
+        }
+    } else {
+        printf("@talk_first %s\n", mg_voice_wifi_first() ? "wifi" : "phone");
+    }
+    fflush(stdout);
+    return true;
+}
+#endif
+
 // wifi_routes lists every network's override, wifi_routes=clear removes them.
 static bool routes_command(const char *line) {
     bool clear = !strcmp(line, "wifi_routes=clear");
@@ -127,8 +154,11 @@ static bool routes_command(const char *line) {
     return true;
 }
 
-// wifi_route=, wifi_routes, net.check and net.renew.
+// wifi_route=, wifi_routes, talk_first=, net.check and net.renew.
 static bool network_command(const char *line) {
+#if CONFIG_MUSE_GADGET_BLE_AUDIO && CONFIG_MUSE_ENABLED && !CONFIG_MUSE_GADGET_BLE_STANDALONE
+    if (talk_first_command(line)) return true;
+#endif
     if (!wifi_route_ready() && (!strncmp(line, "wifi_route", 10) || !strcmp(line, "net.check") || !strcmp(line, "net.renew"))) {
         // SAFE mode is Bluetooth only: no Wi-Fi, no lwIP and no task to do these.
         printf("@%.*s error wifi_off\n", (int)strcspn(line, "="), line);

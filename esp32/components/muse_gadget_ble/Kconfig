@@ -1,4 +1,5 @@
 # Copyright (c) Meta Platforms, Inc. and affiliates.
+# Modified for muse-gadget-waveshare-175c by teaguexiao; see .github/CHANGES.md.
 #
 # Licensed under the Apache License, Version 2.0 (the "License");
 # you may not use this file except in compliance with the License.
@@ -148,6 +149,14 @@ menu "Muse Gadget BLE audio (musegadgets protocol)"
                 gets the utterance. Otherwise it goes to Muse over Wi-Fi as
                 before. With neither, it's recorded to the offline queue if
                 the client turned the queue on.
+
+        config MUSE_GADGET_BLE_ROUTE_WIFI_FIRST
+            bool "Wi-Fi while it reaches Muse, else BLE"
+            help
+                For a gadget that goes out: at home a press goes to Muse
+                over Wi-Fi though the phone is connected too, and with no
+                Wi-Fi (or none that reaches Muse) to the phone. Decided at
+                each press, so coming home needs nothing done.
 
         config MUSE_GADGET_BLE_ROUTE_BLE_ONLY
             bool "BLE only"

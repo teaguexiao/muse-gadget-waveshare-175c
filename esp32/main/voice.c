@@ -1,5 +1,6 @@
 /*
  * Copyright (c) Meta Platforms, Inc. and affiliates.
+ * Modified for muse-gadget-waveshare-175c by teaguexiao; see .github/CHANGES.md.
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -695,7 +696,7 @@ static bool on_press(bool pressed) {
 #if CONFIG_MUSE_GADGET_BLE_AUDIO
         // The voice transport: this press goes to a BLE client, the offline
         // queue, or Muse over Wi-Fi; if nowhere, the button keeps its setup role.
-        s_route = mg_voice_route(muse_chat_ready());
+        s_route = mg_voice_route(muse_chat_ready(), muse_chat_up());
         if (s_route == MG_ROUTE_NONE || (s_route == MG_ROUTE_WIFI && !muse_chat_ready())) return false;
 #else
         if (!muse_chat_ready()) return false;

@@ -1,5 +1,6 @@
 /*
  * Copyright (c) Meta Platforms, Inc. and affiliates.
+ * Modified for muse-gadget-waveshare-175c by teaguexiao; see .github/CHANGES.md.
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -203,6 +204,8 @@ bool muse_voice_wifi_busy(void);
  * button_up only if the press passed the hold threshold and its button_down
  * went (a tap sends nothing). */
 void muse_voice_talk_released(void);
+/* A talk press now would go live to the phone's Muse app, not over Wi-Fi (musegadgets BLE audio builds). Any task. */
+bool muse_voice_via_phone(void);
 /* The talk input went down (input task, at touch-down): a musegadgets
  * client's reply is muted at once, its audio kept, until the voice task
  * decides the press (a tap resumes it, a hold claims the turn): the

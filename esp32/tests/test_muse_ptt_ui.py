@@ -1,4 +1,5 @@
 # Copyright (c) Meta Platforms, Inc. and affiliates.
+# Modified for muse-gadget-waveshare-175c by teaguexiao; see .github/CHANGES.md.
 #
 # Licensed under the Apache License, Version 2.0 (the "License");
 # you may not use this file except in compliance with the License.
@@ -80,7 +81,8 @@ class StopWatchPTT(unittest.TestCase):
         # (0, 0, 1): BLE audio with neither apps (the capability registry) nor sound.play, as the BLE-only C6's.
         # Board 6: the SenseCAP Watcher with live calls (its wheel), its voice task.
         for board, realtime, ble in ((1, 1, 0), (0, 1, 0), (1, 0, 0), (0, 0, 0), (2, 0, 0), (3, 0, 0),
-                                     (4, 0, 0), (5, 0, 0), (1, 1, 1), (1, 0, 1), (1, 0, 2), (0, 0, 1), (6, 1, 0)):
+                                     (4, 0, 0), (5, 0, 0), (1, 1, 1), (1, 0, 1), (1, 0, 2), (0, 0, 1), (6, 1, 0),
+                                     (4, 0, 1)):
             stage = Path(cls.tmp.name) / f'{board}-{realtime}-{ble}'
             stage.mkdir()
             # Byte-identical production units/headers. No function extraction or
@@ -1303,6 +1305,17 @@ int main(void)
                 self.run_case('voice', scenario, ble=1)
                 self.run_case('voice', scenario, realtime=0, ble=1)
                 self.run_case('voice', scenario, board=0, realtime=0, ble=1)
+
+    def test_wifi_first_goes_to_the_phone_until_muse_is_reached(self):
+        for scenario in (397, 398):
+            with self.subTest(scenario=scenario):
+                self.run_case('voice', scenario, realtime=0, ble=1)
+                self.run_case('voice', scenario, ble=1)
+
+    def test_a_note_wifi_cannot_deliver_goes_to_the_phone_once(self):
+        for scenario in range(390, 397):
+            with self.subTest(scenario=scenario):
+                self.run_case('voice', scenario, board=4, realtime=0, ble=1)
 
     def test_release_post_roll_to_the_phone(self):
         # A release keeps capturing ~200 ms, then

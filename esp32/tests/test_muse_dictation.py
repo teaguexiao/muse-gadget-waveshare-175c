@@ -1,4 +1,5 @@
 # Copyright (c) Meta Platforms, Inc. and affiliates.
+# Modified for muse-gadget-waveshare-175c by teaguexiao; see .github/CHANGES.md.
 #
 # Licensed under the Apache License, Version 2.0 (the "License");
 # you may not use this file except in compliance with the License.
@@ -106,7 +107,7 @@ static int resets;
 static int64_t reset_id;
 static void *find_stream(int64_t id) { return id && id == s_open_dict ? &s_open_dict : nullptr; }
 static bool send_reset(int64_t id) { resets++; reset_id = id; s_open_dict = 0; return true; }
-static std::atomic<uint32_t> s_gen{100};   /* past the cases' own turn gens */
+static std::atomic<uint32_t> s_gen{100}, s_committed{0};   /* past the cases' own turn gens */
 static std::atomic<bool (*)(void)> s_turn_guard{nullptr};   /* a note's guard (none in these cases) */
 /* The gates' state (muse_passcode.h, muse_link.h). */
 static bool s_locked_now;

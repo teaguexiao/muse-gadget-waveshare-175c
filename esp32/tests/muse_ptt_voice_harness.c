@@ -1,5 +1,6 @@
 /*
  * Copyright (c) Meta Platforms, Inc. and affiliates.
+ * Modified for muse-gadget-waveshare-175c by teaguexiao; see .github/CHANGES.md.
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -289,6 +290,7 @@ int muse_settings_mic_gain(void) { return 30; }
 int muse_audio_mic_gain(void) { return muse_settings_mic_gain(); }
 static bool wifi_only;   /* 223: Wi-Fi back, Muse (the session) not in reach yet */
 static bool wifi_off;    /* 225: switched off in settings */
+__attribute__((weak)) bool muse_settings_wifi_on(void) { return !wifi_off; }
 bool muse_wifi_connected(void) { return ready || wifi_only; }
 void muse_wifi_status(muse_wifi_status_t *s) {
     memset(s,0,sizeof(*s));
@@ -301,6 +303,11 @@ static bool dup_sent;
 void muse_wifi_apply(void) { ++wifi_applies; }
 void muse_wifi_power(muse_wifi_power_t p) { (void)p; }
 bool muse_chat_ready(void) { return ready; }
+/* 390-396: on Wi-Fi, but Muse's session isn't up; whether the note's end has gone to it (muse_chat_turn_withdraw). */
+static bool session_down;
+static int withdraw_says = 1, withdraws;
+bool muse_chat_up(void) { return ready && !session_down; }
+int muse_chat_turn_withdraw(void) { withdraws++; return withdraw_says; }
 void muse_chat_status(muse_chat_status_t *s) { s->state=ready?MUSE_CHAT_REACHABLE:MUSE_CHAT_OFFLINE; }
 void muse_chat_set_resting(bool v) { (void)v; }
 void muse_audio_power(bool v) { (void)v; }
@@ -855,12 +862,17 @@ static mg_policy_t route_policy = MG_POLICY_AUTO;
 static bool client_ready, client_linked, queue_on;   /* client_linked: its BLE link up, not ready */
 static int mg_begins, mg_ends, mg_frames, gestures_down, gestures_up;
 static mg_route_t mg_route_seen = MG_ROUTE_NONE, mg_begun = MG_ROUTE_NONE;
-mg_route_t mg_voice_route(bool wifi_ready) {
-    mg_route_inputs_t in = { .wifi_ready = wifi_ready, .client_connected = client_ready || client_linked,
+static mg_route_t route_now(bool wifi_ready, bool wifi_up) {
+    mg_route_inputs_t in = { .wifi_ready = wifi_ready, .wifi_up = wifi_up, .client_connected = client_ready || client_linked,
                              .client_ready = client_ready,
                              .ptt_enabled = client_ready, .queue_available = queue_on, .queue_enabled = queue_on };
-    return mg_route_seen = mg_route_decide(route_policy, &in);
+    return mg_route_decide(route_policy, &in);
 }
+mg_route_t mg_voice_route(bool wifi_ready, bool wifi_up) { return mg_route_seen = route_now(wifi_ready, wifi_up); }
+bool mg_voice_to_phone(bool wifi_ready, bool wifi_up) { return route_now(wifi_ready, wifi_up) == MG_ROUTE_BLE; }
+static bool saved_to_phone;   /* a saved note goes to the phone: the mic isn't on, nor its ring */
+static bool begin_fails;
+static int phone_takes;   /* the phone leaves after this many frames of it (0: takes it all) */
 /* What the client sees, in order: D button_down, U button_up, E the capture's end ([stop_mic]). */
 static char mg_order[32];
 static int mg_audio_fail_at;   /* the client stops the capture at this audio frame (0: never) */
@@ -874,12 +886,15 @@ bool mg_voice_gesture(bool down) {
 }
 bool mg_voice_begin(mg_route_t route, bool from_client) {
     (void)from_client;
+    if (begin_fails) return false;
     if (mg_begins < 4) mg_turn_first_read[mg_begins] = frame;
     ++mg_begins; mg_begun = route; return true;
 }
 /* The mic ring is up while anything goes to the client, and down by the end. */
 bool mg_voice_audio(const int16_t *pcm, size_t frames) {
-    (void)pcm; assert(muse_mic_ring_on()); mg_frames += (int)frames;
+    (void)pcm; assert(muse_mic_ring_on() == !saved_to_phone);
+    if (phone_takes && mg_frames >= phone_takes) return false;
+    mg_frames += (int)frames;
     return !(mg_audio_fail_at && frame >= mg_audio_fail_at);
 }
 bool mg_ble_haptic_talk_cue(uint16_t ms) { (void)ms; return false; }   /* no haptics core: the board buzzes */
@@ -1944,6 +1959,75 @@ int main(int argc,char **argv) {
         free(s_pre); return 0;
     }
 #if CONFIG_MUSE_RESEND_NOTES
+#if CONFIG_MUSE_GADGET_BLE_AUDIO
+    if(scenario>=390 && scenario<=396) {
+        /* Wi-Fi first, the phone there too, and Wi-Fi not reaching Muse. */
+        clock_us=1000000;
+        route_policy=MG_POLICY_WIFI_FIRST; client_ready=true; ready=true; session_down=true; saved_to_phone=true;
+        const size_t len=5*MUSE_AUDIO_RATE;
+#define NOTE() do { s_rec=calloc(MAX_FRAMES,sizeof(*s_rec)); s_rec_n=len; s_sent=len; s_live=s_tried=true; } while(0)
+#define TO_PHONE() do { assert(held_due() && held_for_phone()); send_held_to_phone(); } while(0)
+        if(scenario==390) {
+            /* The note waits on a session that isn't up: taken back and given to the phone, whole, once. */
+            NOTE();
+            assert(!finish_note() && withdraws==1 && !s_rec && s_held_count==1 && !mg_begins);
+            assert(!strcmp(caption,"Sending through your phone"));
+            TO_PHONE();
+            assert(mg_begins==1 && mg_ends==1 && mg_begun==MG_ROUTE_BLE && mg_frames==(int)len);
+            assert(!strcmp(mg_order,"DUE") && !s_held_count && !held_due());
+        }
+        if(scenario==391) {
+            /* Its end has gone: Muse may have it, so it goes on over Wi-Fi and never to the phone. */
+            NOTE(); withdraw_says=0;
+            script(MUSE_CHAT_EV_SENT,MUSE_CHAT_FAIL_NONE,"");
+            script(MUSE_CHAT_EV_DONE,MUSE_CHAT_FAIL_NONE,"");
+            assert(!finish_note() && !s_rec && !s_held_count && !held_due() && !mg_begins);
+        }
+        if(scenario==392) {
+            /* It went as it was taken back: no telling, so not sent again, and the screen says where to look. */
+            NOTE(); withdraw_says=-1;
+            assert(!finish_note() && !s_rec && !s_held_count && !held_due() && !mg_begins && !strcmp(caption,MAY_HAVE_IT));
+        }
+        if(scenario==393) {
+            /* The phone leaves partway: the app may have what it got. */
+            NOTE(); assert(!finish_note());
+            phone_takes=MUSE_AUDIO_RATE;
+            TO_PHONE();
+            assert(mg_begins==1 && mg_ends==1 && !s_held_count && !held_due() && !strcmp(caption,MAY_HAVE_IT));
+        }
+        if(scenario==394) {
+            /* Failed over Wi-Fi: to the phone only if Muse can't have it. */
+            static const struct { muse_chat_fail_t fail; int held; } ways[]={
+                {MUSE_CHAT_FAIL_UNKNOWN,0}, {MUSE_CHAT_FAIL_REFUSED,0}, {MUSE_CHAT_FAIL_RETRY,1}};
+            for(int i=0;i<3;i++) {
+                NOTE();
+                script(MUSE_CHAT_EV_ERROR,ways[i].fail,"CAN'T REACH MUSE");
+                assert(!finish_note() && !withdraws && s_held_count==ways[i].held && held_due()==ways[i].held);
+            }
+            TO_PHONE();
+            assert(mg_begins==1 && mg_frames==(int)len && !s_held_count);
+        }
+        if(scenario==395) {
+            /* The phone won't take it now: kept, and asked again a while later. Asleep, nothing plays out loud. */
+            NOTE(); assert(!finish_note());
+            begin_fails=true; TO_PHONE();
+            assert(s_held_count==1 && !mg_ends && gestures_down==gestures_up && !held_for_phone());
+            clock_us+=PHONE_RETRY_US; begin_fails=false;
+            sleep_state=true; assert(!held_for_phone()); sleep_state=false;
+            TO_PHONE(); assert(!s_held_count && mg_begins==1);
+        }
+        if(scenario==396) {
+            /* Muse in reach over Wi-Fi: Wi-Fi's, unless the phone is to go first. No phone: kept for Wi-Fi. */
+            session_down=false;
+            NOTE(); hold_rec(false);
+            assert(!held_for_phone());
+            route_policy=MG_POLICY_AUTO; assert(held_for_phone());
+            route_policy=MG_POLICY_WIFI_FIRST; session_down=true; client_ready=false; assert(!held_for_phone());
+            assert(s_held_count==1);
+        }
+        free(s_pre); return 0;
+    }
+#endif
     if(scenario>=210 && scenario<=218) {
         /* Notes that didn't send (CONFIG_MUSE_RESEND_NOTES): this build keeps
          * HELD_MAX 3 in 1024 KB. */
@@ -4150,7 +4234,7 @@ int main(int argc,char **argv) {
                post1 * 1000 / MUSE_AUDIO_RATE, gap_reads, pre2 * 1000 / MUSE_AUDIO_RATE);
         return 0;
     }
-    if (scenario>=60 && scenario<=66) {
+    if ((scenario>=60 && scenario<=66) || scenario==397 || scenario==398) {
         bool realtime_ptt = CONFIG_MUSE_REALTIME_VOICE && CONFIG_MUSE_BOARD_M5STACK_STOPWATCH && !notes_mode;
         mg_route_t r = MG_ROUTE_NONE;
         switch (scenario) {
@@ -4160,6 +4244,10 @@ int main(int argc,char **argv) {
         case 63: r = route_press(MG_POLICY_BLE_ONLY, true, true, false); break;   /* policy: the phone */
         case 64: r = route_press(MG_POLICY_BLE_ONLY, false, true, true); break;   /* no phone: saved for it */
         case 65: r = route_press(MG_POLICY_BLE_ONLY, false, true, false); break;  /* no phone, no queue: nowhere */
+        /* Wi-Fi joined, Muse not reached there: the phone; reached: Wi-Fi. */
+        case 397: session_down = true; ready = client_ready = true; route_policy = MG_POLICY_WIFI_FIRST;
+            assert(muse_voice_via_phone()); r = route_press(MG_POLICY_WIFI_FIRST, true, true, false); break;
+        case 398: r = route_press(MG_POLICY_WIFI_FIRST, true, true, false); break;
         case 66: {
             /* The hold contract: a tap sends no gesture at all; a hold
              * sends button_down once past 250 ms and button_up at the release;
@@ -4181,7 +4269,7 @@ int main(int argc,char **argv) {
             return 0;
         }
         }
-        bool phone = scenario == 60 || scenario == 63 || scenario == 64;
+        bool phone = scenario == 397 || scenario == 60 || scenario == 63 || scenario == 64;
         bool nowhere = scenario == 65;
         assert(r == (scenario == 64 ? MG_ROUTE_QUEUE : nowhere ? MG_ROUTE_NONE : phone ? MG_ROUTE_BLE : MG_ROUTE_WIFI));
         if (phone) {
