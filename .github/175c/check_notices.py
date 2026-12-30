@@ -18,11 +18,13 @@
 
 Apache-2.0, section 4(b): a modified file carries a notice that it was
 changed. Compares the checkout with the upstream commit it last merged
-(.github/175c/upstream, updated at each merge; fetched if it isn't here): each
-file changed since has the notice near its top, and each changed or added is
+(.github/175c/upstream, updated at each merge; fetched if it isn't here), which
+has to be in this branch's history and the one CHANGES.md names: each file
+changed since has the notice near its top, and each changed or added is
 listed in .github/CHANGES.md. Exit 1 with what's missing.
 """
 import pathlib
+import re
 import subprocess
 import sys
 
@@ -46,6 +48,14 @@ def main() -> int:
     if not git("cat-file", "-t", upstream, check=False):
         git("fetch", "--quiet", "--depth=1", "--no-tags", URL, upstream)
     listed = (ROOT / ".github/CHANGES.md").read_text(encoding="utf-8")
+    # A wrong commit here would hide changes: with one of our own, nothing differs.
+    if git("rev-parse", "--is-shallow-repository").strip() == "true":
+        sys.exit("check_notices: this clone is shallow; fetch its history first (git fetch --unshallow)")
+    if subprocess.run(["git", "-C", str(ROOT), "merge-base", "--is-ancestor", upstream, "HEAD"], check=False).returncode:
+        sys.exit(f"check_notices: {upstream} (.github/175c/upstream) isn't in this branch's history")
+    named = re.search(r"^Based on .* at `([0-9a-f]{7,40})`", listed, re.M)
+    if not named or not upstream.startswith(named[1]):
+        sys.exit(f"check_notices: CHANGES.md says it's based on {named[1] if named else 'nothing'}, not {upstream[:8]}")
     missing = []
     changed = 0
     for line in git("diff", "--no-renames", "--name-status", upstream, "HEAD").splitlines():

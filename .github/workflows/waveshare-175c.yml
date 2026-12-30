@@ -44,6 +44,7 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
+          fetch-depth: 0   # check_notices.py looks for the upstream commit in the history
 
       - name: Build
         run: |
@@ -61,7 +62,7 @@ jobs:
       - name: Names that look like tokens
         run: python3 tools/check_token_prefixes.py .
 
-      # Apache-2.0, 4(b). It fetches the upstream commit to compare with.
+      # Apache-2.0, 4(b).
       - name: Changed upstream files say so
         run: python3 .github/175c/check_notices.py
 
