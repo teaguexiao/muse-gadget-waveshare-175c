@@ -66,23 +66,23 @@ bool wifi_known_join_proxy(const char *ssid, wifi_known_auth_t auth, network_pro
 
 // Its gateway override (wifi_route.c, tests/test_wifi_route.py): what the join made current.
 static wifi_route_t s_saved_route, s_route;
-static net_prefs_read_t s_route_read;   // home's
-static int s_saves_after;               // a new one is saved just before this read of it
+static net_prefs_read_t s_route_read, s_route_loads;   // home's: as the join begins, and once the radio is its own
 static bool s_seen_joining;
+static char s_route_for[33];
 net_prefs_read_t net_prefs_get_route(const char *ssid, wifi_route_t *out) {
     bool home = !strcmp(ssid, "home");
-    if (s_saves_after == 1) {   // from another task, as the join waits for the radio
-        s_saves_after = 0;
-        s_saved_route.gateway = 9;
-        char joining[33];
-        s_seen_joining = wifi_mgr_joining(joining, sizeof(joining)) && !strcmp(joining, ssid);
-    }
-    s_saves_after -= s_saves_after > 1;
     *out = home ? s_saved_route : (wifi_route_t){0};
     return home ? s_route_read : NET_PREFS_OK;
 }
-static char s_route_for[33];
-void wifi_route_set_current(const char *ssid, const wifi_route_t *route) { s_route = *route; snprintf(s_route_for, sizeof(s_route_for), "%s", ssid); }
+net_prefs_read_t wifi_route_load(const char *ssid) {
+    bool home = !strcmp(ssid, "home");
+    char joining[33];
+    s_seen_joining = wifi_mgr_joining(joining, sizeof(joining)) && !strcmp(joining, ssid);
+    if (home && s_route_loads != NET_PREFS_OK) return s_route_loads;
+    s_route = home ? s_saved_route : (wifi_route_t){0};
+    snprintf(s_route_for, sizeof(s_route_for), "%s", ssid);
+    return NET_PREFS_OK;
+}
 void wifi_route_init(void *netif) { (void)netif; }
 
 // ---- FreeRTOS: one task, no waiting -----------------------------------------
@@ -777,10 +777,18 @@ int main(int argc, char **argv) {
         CHECK(!strcmp(s_route_for, "home"));
         CHECK(join("cafe", "cafe-pass") && !wifi_route_is_set(&s_route) && !strcmp(s_route_for, "cafe"));
         CHECK(join("home", "home-pass") && s_route.gateway == 1);
-        // Saved while the join waited: this one has it, and whoever saves later sees the join.
-        s_saves_after = 2;
-        CHECK(join("home", "home-pass") && s_route.gateway == 9 && s_seen_joining && !s_saves_after);
-        s_saved_route.gateway = 1;
+        // Whoever saves one from the load on sees the join.
+        CHECK(s_seen_joining);
+        // Readable as it began and not once the radio is its own: given up, with no association tried and nothing
+        // left connected, and joined at the next try.
+        for (int i = 0; i < 2; i++) {
+            s_route_loads = i ? NET_PREFS_DAMAGED : NET_PREFS_UNREAD;
+            int tried = s_connect_calls;
+            CHECK(!join("home", "home-pass") && s_connect_calls == tried && !wifi_mgr_is_connected() && !wifi_mgr_joining(NULL, 0));
+            CHECK(wifi_mgr_take_route_damaged() == (i == 1) && !*wifi_mgr_last_join_failure());
+            s_route_loads = NET_PREFS_OK;
+            CHECK(join("home", "home-pass") && s_route.gateway == 1);
+        }
         // One that can't be read or is damaged: that network isn't joined, nothing else is held up, and it is
         // again once it can be.
         for (int i = 0; i < 2; i++) {

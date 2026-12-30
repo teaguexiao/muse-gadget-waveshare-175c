@@ -747,6 +747,17 @@ bool wifi_mgr_joins(wifi_known_auth_t auth) {
            || (auth == WIFI_KNOWN_AUTH_OWE && OWE_JOINS);
 }
 
+// Whether a network may be joined, by how its saved gateway setting read:
+// never by the router's gateway for want of its own.
+static bool route_known(const char *ssid, net_prefs_read_t read) {
+    if (read == NET_PREFS_OK) return true;
+    if (read == NET_PREFS_DAMAGED) atomic_store(&s_route_damaged, true);
+    ESP_LOGE(TAG, "not joining %s: its gateway setting %s", ssid,
+             read == NET_PREFS_DAMAGED ? "is damaged; set it again (>wifi_route=), or if that is refused, clear them all (>wifi_routes=clear)"
+                                       : "couldn't be read this time");
+    return false;
+}
+
 bool wifi_mgr_connect(const char *ssid, const char *password, wifi_known_auth_t auth, int timeout_ms) {
     if (!s_inited) wifi_mgr_init();
     // A join this kind of network can't make (a secured one with no
@@ -763,13 +774,8 @@ bool wifi_mgr_connect(const char *ssid, const char *password, wifi_known_auth_t 
     // taken: one that can't be read fails the join, which is tried again,
     // rather than quietly use the router's.
     wifi_route_t route;
-    net_prefs_read_t read = net_prefs_get_route(ssid, &route);
-    if (read != NET_PREFS_OK) {
+    if (!route_known(ssid, net_prefs_get_route(ssid, &route))) {
         s_last_join_failure = "";
-        if (read == NET_PREFS_DAMAGED) atomic_store(&s_route_damaged, true);
-        ESP_LOGE(TAG, "not joining %s: its gateway setting %s", ssid,
-                 read == NET_PREFS_DAMAGED ? "is damaged; set it again (>wifi_route=), or if that is refused, clear them all (>wifi_routes=clear)"
-                                           : "couldn't be read this time");
         return false;
     }
 
@@ -890,21 +896,19 @@ bool wifi_mgr_connect(const char *ssid, const char *password, wifi_known_auth_t 
     wifi_known_join_proxy(ssid, auth, &proxy);
     network_proxy_set_active(&proxy);
     network_proxy_wipe(&proxy, sizeof(proxy));
-    // Again, with the network said to be joining: one saved until then is used
-    // now, and one saved after knows this join didn't have it (muse_glue.c).
-    portENTER_CRITICAL(&s_join_lock);
-    strlcpy(s_join_ssid, ssid, sizeof(s_join_ssid));
-    portEXIT_CRITICAL(&s_join_lock);
-    wifi_route_t latest;
-    if (net_prefs_get_route(ssid, &latest) == NET_PREFS_OK) route = latest;
-    wifi_route_set_current(ssid, &route);
 
     s_retry = 0;
     atomic_store(&s_join_failure, (int)JOIN_FAILURE_UNKNOWN);
     atomic_store(&s_join_associated, false);
     s_connecting = true;
+    portENTER_CRITICAL(&s_join_lock);
+    strlcpy(s_join_ssid, ssid, sizeof(s_join_ssid));
+    portEXIT_CRITICAL(&s_join_lock);
     s_reconnect_backoff_ms = RECONNECT_BACKOFF_MIN_MS;
     xEventGroupClearBits(s_events, BIT_CONNECTED | BIT_FAIL | BIT_GOT_IP | BIT_CANCEL);
+
+    // For the leases of this join: it may have changed since, or not be read.
+    if (!route_known(ssid, wifi_route_load(ssid))) goto done;
 
     // esp_wifi_set_config returns ESP_ERR_WIFI_STATE while the STA is still
     // tearing down a prior association; poll briefly instead of failing the

@@ -281,7 +281,7 @@ class NetPrefsTest(unittest.TestCase):
         read = join.index("net_prefs_get_route(ssid, &route)")
         self.assertLess(read, join.index("xSemaphoreTake(s_scan_mutex"))   # refused, it holds nothing
         self.assertLess(read, join.index("esp_wifi_disconnect();"))
-        self.assertLess(read, join.index("wifi_route_set_current(ssid, &route);"))
+        self.assertLess(read, join.index("wifi_route_load(ssid)"))
 
 
 if __name__ == "__main__":

@@ -30,11 +30,6 @@
 
 #define NET_PREFS_ROUTES_MAX 8
 
-typedef enum {
-    NET_PREFS_OK,
-    NET_PREFS_UNREAD,    // not read this time (NVS, memory): another try may
-    NET_PREFS_DAMAGED,   // read, and it makes no sense, however much memory there is
-} net_prefs_read_t;
 // ssid's override, zeros for none, whether or not the network is saved now.
 // Not OK: there's no telling, and *out is zeros. One damaged entry is damage
 // to its own network only; the whole list damaged is every network's, since

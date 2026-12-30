@@ -33,11 +33,12 @@ typedef struct {
 
 typedef struct {
     wifi_route_t dhcp;        // what the last lease (or its renewal) handed out
-    wifi_route_t set;         // the current network's override
+    wifi_route_t set;         // the override the last lease was given
+    wifi_route_t next;        // the one saved for ssid, which its next lease or renewal gets
     unsigned leases;          // times DHCP bound or renewed since boot
     bool off_subnet;          // the override's gateway isn't on this subnet, so DHCP's values stay
-    char ssid[33];            // the network the override was made current for
-    bool leased;              // DHCP has bound since then: that network's lease, with set
+    char ssid[33];            // the network last joined
+    bool leased;              // DHCP has bound since: set is that network's
 } wifi_route_state_t;
 
 static inline bool wifi_route_is_set(const wifi_route_t *r) {
@@ -51,6 +52,13 @@ static inline bool wifi_route_fits(const wifi_route_t *r, uint32_t ip, uint32_t 
     return !r->gateway || (ip && r->gateway != ip && ((r->gateway ^ ip) & mask) == 0);
 }
 
+// How a saved override read (net_prefs.h).
+typedef enum {
+    NET_PREFS_OK,
+    NET_PREFS_UNREAD,    // not read this time (NVS, memory): another try may
+    NET_PREFS_DAMAGED,   // read, and it makes no sense, however much memory there is
+} net_prefs_read_t;
+
 // Watches the station interface (an esp_netif_t) for leases. Once, after it's
 // created.
 void wifi_route_init(void *netif);
@@ -58,9 +66,11 @@ void wifi_route_init(void *netif);
 // Wi-Fi and lwIP never starts: the calls below do nothing then.
 bool wifi_route_ready(void);
 
-// The override every lease from now on gets, ssid's. The current lease is
-// untouched: the caller joins next.
-void wifi_route_set_current(const char *ssid, const wifi_route_t *route);
+// Reads ssid's saved override for its leases from now on: the caller joins it
+// next, and only if this is NET_PREFS_OK, or it would go by another's or by
+// DHCP's gateway. One saved from then on is what its next lease gets, since
+// reading here and saving below are done one at a time.
+net_prefs_read_t wifi_route_load(const char *ssid);
 
 void wifi_route_get_state(wifi_route_state_t *out);
 
@@ -95,9 +105,9 @@ bool wifi_route_command(const char *ssid, const wifi_route_t *set, wifi_route_in
 // The same for every network's at once: prints them as "@wifi_routes [...]",
 // or with clear removes them all. True if it cleared.
 bool wifi_routes_command(bool clear, wifi_route_in_use_t in_use);
-// Whether ssid, joined now, goes by the override saved for it. The same stack.
+// Whether ssid, joined now, goes by the override saved for it.
 typedef enum {
-    WIFI_ROUTE_USE_UNKNOWN,      // no lease of ssid's yet, or the saved one can't be read
+    WIFI_ROUTE_USE_UNKNOWN,      // no lease of ssid's yet
     WIFI_ROUTE_USE_OLD,          // its lease has another: it takes a new one
     WIFI_ROUTE_USE_SAVED,        // its lease has it
     WIFI_ROUTE_USE_OFF_SUBNET,   // the same, but its gateway isn't there: DHCP's are in use

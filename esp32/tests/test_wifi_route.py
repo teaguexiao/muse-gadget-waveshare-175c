@@ -81,8 +81,14 @@ void dns_clear_cache(void);
 typedef struct netif esp_netif_t;
 #define esp_netif_get_netif_impl(n) (n)
 esp_err_t esp_netif_tcpip_exec(esp_err_t (*fn)(void *), void *arg);
+typedef struct { int unused; } StaticSemaphore_t;
+typedef StaticSemaphore_t *SemaphoreHandle_t;
+#define portMAX_DELAY 0xffffffffu
+SemaphoreHandle_t xSemaphoreCreateMutexStatic(StaticSemaphore_t *m);
+int xSemaphoreTake(SemaphoreHandle_t m, unsigned ticks);
+int xSemaphoreGive(SemaphoreHandle_t m);
 """
-HEADERS = ("esp_log.h", "esp_netif.h", "esp_netif_net_stack.h", "lwip/dhcp.h", "lwip/dns.h", "lwip/inet.h",
+HEADERS = ("freertos/FreeRTOS.h", "freertos/semphr.h", "esp_log.h", "esp_netif.h", "esp_netif_net_stack.h", "lwip/dhcp.h", "lwip/dns.h", "lwip/inet.h",
            "lwip/netif.h")
 
 HARNESS = r"""
@@ -133,12 +139,24 @@ static bool gateway_up = true;
 static int pings;
 static void (*on_ping)(void);
 bool ping_once(uint32_t a, int ms) { (void)ms; pings++; if (on_ping) on_ping(); assert(a == ip("198.51.100.201")); return gateway_up; }
-static wifi_route_t saved;
+static wifi_route_t saved, cafe;
 static bool write_fails;
-bool net_prefs_set_route(const char *s, const wifi_route_t *r) { if (strcmp(s, "Office") || write_fails) return false; saved = *r; return true; }
+static bool locked;   /* reading for a join and saving take turns: one between the other's two halves would be missed */
+bool net_prefs_set_route(const char *s, const wifi_route_t *r) {
+    assert(locked);
+    if (!strcmp(s, "Cafe")) { cafe = *r; return true; }
+    if (strcmp(s, "Office") || write_fails) return false;
+    saved = *r;
+    return true;
+}
+SemaphoreHandle_t xSemaphoreCreateMutexStatic(StaticSemaphore_t *m) { return m; }
+int xSemaphoreTake(SemaphoreHandle_t m, unsigned ticks) { (void)ticks; assert(m && !locked); locked = true; return 1; }
+int xSemaphoreGive(SemaphoreHandle_t m) { assert(m && locked); locked = false; return 1; }
 net_prefs_read_t net_prefs_get_route(const char *s, wifi_route_t *out) {
     memset(out, 0, sizeof(*out));
     if (!strcmp(s, "bad")) return NET_PREFS_DAMAGED;
+    if (!strcmp(s, "Cafe")) *out = cafe;
+    if (!strcmp(s, "Home") || !strcmp(s, "Cafe")) return NET_PREFS_OK;
     if (strcmp(s, "Office")) return NET_PREFS_UNREAD;
     *out = saved;
     return NET_PREFS_OK;
@@ -153,11 +171,13 @@ char *net_prefs_list_routes(net_prefs_read_t *how) {
     cJSON_Delete(none);
     return text;
 }
-bool net_prefs_clear_routes(void) { cleared++; saved = (wifi_route_t){0}; return true; }
+bool net_prefs_clear_routes(void) { assert(locked); cleared++; saved = (wifi_route_t){0}; return true; }
 static int checks;
 static void net_check_start(void) { checks++; printf("@net.check started\n"); }
 @COMMANDS@
-static void join_home(void) { wifi_route_t none = {0}; wifi_route_set_current("Home", &none); ack(); }
+/* As wifi_mgr_connect() does, with this saved for Office: loaded, then the lease (ack()). */
+static void join(const wifi_route_t *r) { saved = *r; assert(wifi_route_load("Office") == NET_PREFS_OK); }
+static void join_home(void) { assert(wifi_route_load("Home") == NET_PREFS_OK); ack(); }
 static wifi_route_health_t check(void) { wifi_route_health_t h; (void)wifi_route_check(&h, NULL); return h; }
 static bool uses(const char *gw, const char *dns, const char *dns2) {
     return sta.gw.addr == ip(gw) && servers[0].addr == ip(dns) && servers[1].addr == (dns2 ? ip(dns2) : 0);
@@ -177,26 +197,42 @@ int main(int argc, char **argv) {
     wifi_route_init(&sta);
     assert(wifi_route_ready());
     /* No override: DHCP's, untouched. */
-    wifi_route_set_current("Office", &none);
+    join(&none);
     ack();
     assert(uses("198.51.100.1", "198.51.100.1", "198.51.100.3") && gw_calls == 0);
     /* A join with one: in place as the lease binds, the router's second server gone too. */
-    wifi_route_set_current("Office", &ours);
+    join(&ours);
     assert(cache_clears == 2);
     ack();
     assert(uses("198.51.100.201", "198.51.100.201", NULL) && gw_calls == 1);
-    saved = ours; assert(wifi_route_use("Office") == WIFI_ROUTE_USE_SAVED);
+    assert(wifi_route_use("Office") == WIFI_ROUTE_USE_SAVED);
     /* Another network that happens to have the same, or whose own can't be read, isn't Office's lease. */
     assert(wifi_route_use("Home") == WIFI_ROUTE_USE_UNKNOWN && wifi_route_use("bad") == WIFI_ROUTE_USE_UNKNOWN);
-    saved = none; assert(wifi_route_use("Office") == WIFI_ROUTE_USE_OLD);
+    /* Saved while the lease lasts: that one stays as it is, a renewal or a reconnect gets it. */
+    assert(wifi_route_command("Office", &none, NULL) && wifi_route_use("Office") == WIFI_ROUTE_USE_OLD);
+    assert(uses("198.51.100.201", "198.51.100.201", NULL));
+    assert(wifi_route_command("Office", &ours, NULL) && wifi_route_use("Office") == WIFI_ROUTE_USE_SAVED);
+    /* Saved as the network is being joined: the lease that comes has it, never DHCP's first. */
+    join(&none); assert(wifi_route_command("Office", &ours, NULL)); ack();
+    assert(uses("198.51.100.201", "198.51.100.201", NULL) && wifi_route_use("Office") == WIFI_ROUTE_USE_SAVED);
+    /* Another network's is nothing to this one; a clear of every network's is. */
+    wifi_route_t another = {.gateway = ip("198.51.100.7")};
+    assert(wifi_route_command("Cafe", &another, NULL) && wifi_route_renew() && uses("198.51.100.201", "198.51.100.201", NULL));
+    assert(wifi_routes_command(true, NULL) && wifi_route_use("Office") == WIFI_ROUTE_USE_OLD);
+    assert(wifi_route_renew() && uses("198.51.100.1", "198.51.100.1", "198.51.100.3"));
+    /* One that can't be read, or isn't saved, changes nothing: the caller doesn't join. */
+    join(&ours); ack();
+    assert(wifi_route_load("bad") == NET_PREFS_DAMAGED && wifi_route_load("unread") == NET_PREFS_UNREAD);
+    write_fails = true; assert(!wifi_route_command("Office", &none, NULL)); write_fails = false;
+    assert(wifi_route_renew() && uses("198.51.100.201", "198.51.100.201", NULL) && wifi_route_use("Office") == WIFI_ROUTE_USE_SAVED);
     /* Made current, and no lease of it yet: the last one's is the old one's. */
-    wifi_route_set_current("Office", &none); assert(wifi_route_use("Office") == WIFI_ROUTE_USE_UNKNOWN);
+    join(&none); assert(wifi_route_use("Office") == WIFI_ROUTE_USE_UNKNOWN);
     ack(); assert(wifi_route_use("Office") == WIFI_ROUTE_USE_SAVED);
-    wifi_route_set_current("Office", &ours); ack(); gw_calls = 1;
+    join(&ours); ack(); gw_calls = 1;
     /* Renewals put DHCP's back each time; every one is overridden again. */
     for (int i = 0; i < 3; i++) assert(wifi_route_renew() && uses("198.51.100.201", "198.51.100.201", NULL));
     wifi_route_get_state(&st);
-    assert(st.leases == 7 && !strcmp(st.ssid, "Office") && st.leased && st.dhcp.gateway == ip("198.51.100.1") && st.dhcp.dns == ip("198.51.100.1") && !st.off_subnet);
+    assert(st.leases == 12 && !strcmp(st.ssid, "Office") && st.leased && st.dhcp.gateway == ip("198.51.100.1") && st.dhcp.dns == ip("198.51.100.1") && !st.off_subnet);
     /* DHCP already naming our gateway but another DNS: the DNS still goes back. */
     lease_gw = "198.51.100.201";
     assert(wifi_route_renew() && uses("198.51.100.201", "198.51.100.201", NULL));
@@ -207,21 +243,21 @@ int main(int argc, char **argv) {
     assert(tunnel.gw.addr == 0);
     /* One of the two alone leaves the other to DHCP. */
     wifi_route_t gw_only = {.gateway = ours.gateway}, dns_only = {.dns = ours.dns};
-    wifi_route_set_current("Office", &gw_only); ack();
+    join(&gw_only); ack();
     assert(uses("198.51.100.201", "198.51.100.1", "198.51.100.3"));
-    wifi_route_set_current("Office", &dns_only); ack();
+    join(&dns_only); ack();
     assert(uses("198.51.100.1", "198.51.100.201", NULL));
     /* On another subnet under the same name, a gateway that isn't there: DHCP's values, DNS included. */
-    wifi_route_set_current("Office", &ours);
+    join(&ours);
     lease_ip = "203.0.113.9"; lease_gw = "203.0.113.1"; lease_dns[0] = "203.0.113.1"; lease_dns[1] = NULL;
     ack();
     wifi_route_get_state(&st);
     assert(sta.gw.addr == ip("203.0.113.1") && servers[0].addr == ip("203.0.113.1") && st.off_subnet);
-    saved = ours; assert(wifi_route_use("Office") == WIFI_ROUTE_USE_OFF_SUBNET); saved = none;
+    assert(wifi_route_use("Office") == WIFI_ROUTE_USE_OFF_SUBNET);
     assert(!wifi_route_fits(&ours, ours.gateway, ip("255.255.255.0")));   /* itself */
     /* The next network without one gets DHCP's. */
     /* Its gateway down: said, and still the one in use, through every renewal, never the router's. */
-    lease_ip = "198.51.100.91"; wifi_route_set_current("Office", &ours); ack();
+    lease_ip = "198.51.100.91"; join(&ours); ack();
     assert(check() == WIFI_ROUTE_OK);
     gateway_up = false; g_log[0] = 0;
     /* A probe (>net.check) finds it down and leaves the news to the heartbeat's check. */
@@ -235,21 +271,22 @@ int main(int argc, char **argv) {
     on_ping = NULL;
     /* Or at any other moment of the check: never said of Home. */
     for (int n = 1; n <= 3; n++) {
-        wifi_route_set_current("Office", &ours); ack();
+        join(&ours); ack();
         after_calls = n; then = join_home;
         (void)wifi_route_check(&health, &gateway);
+        after_calls = 0;
         if (then) join_home();
-        after_calls = 0; then = NULL;
+        then = NULL;
         assert(wifi_route_health() == WIFI_ROUTE_OK);
     }
-    wifi_route_set_current("Office", &ours); ack(); g_log[0] = 0;
+    join(&ours); ack(); g_log[0] = 0;
     assert(wifi_route_check(&health, &gateway) && health == WIFI_ROUTE_SILENT && gateway == ours.gateway);
     assert(wifi_route_health() == WIFI_ROUTE_SILENT && !wifi_route_check(&health, NULL));   /* news once */
     assert(strstr(g_log, "198.51.100.201 doesn't answer"));
     for (int i = 0; i < 3; i++) assert(wifi_route_renew() && uses("198.51.100.201", "198.51.100.201", NULL));
     gateway_up = true;
     assert(check() == WIFI_ROUTE_OK && strstr(g_log, "answers"));
-    wifi_route_set_current("Office", &none); ack();
+    join(&none); ack();
     pings = 0;
     assert(check() == WIFI_ROUTE_OK && !pings);   /* none set: nothing to ask */
     wifi_route_get_state(&st);
@@ -268,6 +305,7 @@ class WifiRoute(unittest.TestCase):
         cls.addClassCleanup(cls.tmp.cleanup)
         folder = Path(cls.tmp.name)
         (folder / "lwip").mkdir()
+        (folder / "freertos").mkdir()
         (folder / "fake.h").write_text("#include <stdio.h>\n" + FAKE)
         for name in HEADERS:
             (folder / name).write_text('#include "fake.h"\n')
@@ -292,7 +330,7 @@ class WifiRoute(unittest.TestCase):
 
     def test_every_lease_gets_the_override(self):
         ran = subprocess.run([self.exe, "leases"], capture_output=True, text=True)
-        self.assertEqual((ran.returncode, ran.stdout.strip()), (0, "PASS"), ran.stderr)
+        self.assertEqual((ran.returncode, ran.stdout.splitlines()[-1:]), (0, ["PASS"]), ran.stderr)
 
     def test_the_console_sets_reports_and_clears_it(self):
         def cmd(**body):

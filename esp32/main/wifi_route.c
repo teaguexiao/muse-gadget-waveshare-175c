@@ -24,6 +24,8 @@
 #include "esp_log.h"
 #include "esp_netif.h"
 #include "esp_netif_net_stack.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/semphr.h"
 #include "lwip/dhcp.h"
 #include "lwip/dns.h"
 #include "lwip/inet.h"
@@ -40,6 +42,7 @@ static wifi_route_state_t s_state;
 static bool s_applying;
 static netif_ext_callback_t s_callback;
 static atomic_bool s_ready;   // lwIP runs, and s_netif is there
+static SemaphoreHandle_t s_saved_lock;   // NVS and s_state.next say the same while nobody has it
 
 static uint32_t first_dns(void) {
     const ip_addr_t *a = dns_getserver(0);
@@ -69,6 +72,7 @@ static void on_netif(struct netif *netif, netif_nsc_reason_t reason,
     uint32_t mask = ip4_addr_get_u32(netif_ip4_netmask(netif));
     s_state.leases++;
     s_state.leased = true;
+    s_state.set = s_state.next;
     s_state.dhcp.gateway = ip4_addr_get_u32(netif_ip4_gw(netif));
     s_state.dhcp.dns = first_dns();
     const wifi_route_t *set = &s_state.set;
@@ -105,6 +109,8 @@ static esp_err_t init_on_lwip(void *arg) {
 }
 
 void wifi_route_init(void *netif) {
+    static StaticSemaphore_t lock;
+    if (!s_saved_lock) s_saved_lock = xSemaphoreCreateMutexStatic(&lock);
     ESP_ERROR_CHECK(esp_netif_tcpip_exec(init_on_lwip, esp_netif_get_netif_impl(netif)));
     atomic_store(&s_ready, true);
 }
@@ -116,26 +122,50 @@ bool wifi_route_ready(void) {
 static _Atomic wifi_route_health_t s_health;   // changed on lwIP's thread, with what it's of
 
 typedef struct {
-    const char *ssid;
+    const char *ssid;   // NULL: whichever is current
     const wifi_route_t *route;
-} current_t;
+} override_t;
 
-static esp_err_t set_on_lwip(void *arg) {
-    const current_t *to = arg;
+static esp_err_t join_on_lwip(void *arg) {
+    const override_t *to = arg;
     if (strcmp(s_state.ssid, to->ssid) || s_state.set.gateway != to->route->gateway) {
         atomic_store(&s_health, WIFI_ROUTE_OK);   // the last one's says nothing of this one
     }
-    s_state.set = *to->route;
+    s_state.next = *to->route;
     s_state.leased = false;
     snprintf(s_state.ssid, sizeof(s_state.ssid), "%s", to->ssid);
     dns_clear_cache();   // answers from the last network's (or the router's) DNS
     return ESP_OK;
 }
 
-void wifi_route_set_current(const char *ssid, const wifi_route_t *route) {
-    if (!wifi_route_ready()) return;
-    current_t to = {.ssid = ssid, .route = route};
-    esp_netif_tcpip_exec(set_on_lwip, &to);
+static esp_err_t saved_on_lwip(void *arg) {
+    const override_t *to = arg;
+    if (!to->ssid || !strcmp(s_state.ssid, to->ssid)) s_state.next = *to->route;
+    return ESP_OK;
+}
+
+net_prefs_read_t wifi_route_load(const char *ssid) {
+    if (!wifi_route_ready()) return NET_PREFS_UNREAD;
+    wifi_route_t route;
+    xSemaphoreTake(s_saved_lock, portMAX_DELAY);
+    net_prefs_read_t how = net_prefs_get_route(ssid, &route);
+    override_t to = {.ssid = ssid, .route = &route};
+    if (how == NET_PREFS_OK) esp_netif_tcpip_exec(join_on_lwip, &to);
+    xSemaphoreGive(s_saved_lock);
+    return how;
+}
+
+// Saves ssid's override, or with none clears every network's, and has the
+// current network's next lease go by it.
+static bool save(const char *ssid, const wifi_route_t *route) {
+    static const wifi_route_t none;
+    override_t to = {.ssid = ssid, .route = ssid ? route : &none};
+    if (!wifi_route_ready()) return false;
+    xSemaphoreTake(s_saved_lock, portMAX_DELAY);
+    bool saved = ssid ? net_prefs_set_route(ssid, route) : net_prefs_clear_routes();
+    if (saved) esp_netif_tcpip_exec(saved_on_lwip, &to);
+    xSemaphoreGive(s_saved_lock);
+    return saved;
 }
 
 static esp_err_t get_on_lwip(void *arg) {
@@ -163,7 +193,7 @@ wifi_route_health_t wifi_route_health(void) {
 }
 
 wifi_route_health_t wifi_route_probe(const wifi_route_state_t *st) {
-    return !st->leases || !st->set.gateway ? WIFI_ROUTE_OK
+    return !st->leased || !st->set.gateway ? WIFI_ROUTE_OK
            : st->off_subnet ? WIFI_ROUTE_OFF_SUBNET
            : ping_once(st->set.gateway, 1000) || ping_once(st->set.gateway, 1000) ? WIFI_ROUTE_OK
            : WIFI_ROUTE_SILENT;
@@ -207,11 +237,10 @@ bool wifi_route_check(wifi_route_health_t *health, uint32_t *gateway) {
 }
 
 wifi_route_use_t wifi_route_use(const char *ssid) {
-    wifi_route_t saved;
     wifi_route_state_t st;
     wifi_route_get_state(&st);
-    if (!st.leased || strcmp(st.ssid, ssid) || net_prefs_get_route(ssid, &saved) != NET_PREFS_OK) return WIFI_ROUTE_USE_UNKNOWN;
-    return saved.gateway != st.set.gateway || saved.dns != st.set.dns ? WIFI_ROUTE_USE_OLD
+    if (!st.leased || strcmp(st.ssid, ssid)) return WIFI_ROUTE_USE_UNKNOWN;
+    return st.next.gateway != st.set.gateway || st.next.dns != st.set.dns ? WIFI_ROUTE_USE_OLD
            : st.off_subnet ? WIFI_ROUTE_USE_OFF_SUBNET : WIFI_ROUTE_USE_SAVED;
 }
 
@@ -224,7 +253,7 @@ bool wifi_route_command(const char *ssid, const wifi_route_t *set, wifi_route_in
     bool saved = false;
     net_prefs_read_t how = NET_PREFS_OK;
     if (set) {
-        saved = net_prefs_set_route(ssid, set);
+        saved = save(ssid, set);
         how = net_prefs_get_route(ssid, &now);
         // One that's written and only not read back now is saved.
         saved = saved && (how == NET_PREFS_UNREAD
@@ -251,7 +280,7 @@ bool wifi_route_command(const char *ssid, const wifi_route_t *set, wifi_route_in
 bool wifi_routes_command(bool clear, wifi_route_in_use_t in_use) {
     bool cleared = false;
     if (clear) {
-        cleared = net_prefs_clear_routes();
+        cleared = save(NULL, NULL);
         printf("@wifi_routes %s\n", !cleared ? "error storage" : in_use && in_use("") ? "cleared pending" : "cleared");
     } else {
         net_prefs_read_t how;
