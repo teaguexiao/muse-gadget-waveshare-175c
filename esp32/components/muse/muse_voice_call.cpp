@@ -1,5 +1,6 @@
 /*
  * Copyright (c) Meta Platforms, Inc. and affiliates.
+ * Modified for muse-gadget-waveshare-175c by teaguexiao; see .github/CHANGES.md.
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -168,6 +169,12 @@ static std::atomic<uint32_t> s_in_written{0};      /* bytes the voice task put i
 static bool v_call, v_ptt, v_talking, v_overflow;   /* v_call: a call, until its ENDED is read */
 static bool v_buffering;
 static int64_t v_first_sample;
+/* The playout buffer's depth, and the gap being heard in a reply (0: none). */
+#define JITTER_MS CONFIG_MUSE_REALTIME_VOICE_JITTER_MS
+#define JITTER_MAX_MS (JITTER_MS > 60 ? JITTER_MS * 4 : JITTER_MS)
+#define GAP_MAX_US 5000000              /* longer, it was the reply's end or a pause */
+static int v_jitter_ms = JITTER_MS;
+static int64_t v_audible_us, v_gap_us;
 static uint32_t v_press;             /* the last press number */
 static uint32_t v_press_told;        /* the press read() last reported as a flush */
 
@@ -338,6 +345,7 @@ static size_t s_caption_size, s_caption_page, s_caption_read, s_caption_response
 static int64_t s_caption_due;
 static size_t s_caption_visible;
 static uint32_t s_word_at, s_word_last_spoken;
+static int64_t s_max_wait_us;   /* the longest the call's audio kept us waiting */
 static int64_t s_word_changed_us, s_word_due_us, s_last_pcm_us, s_last_text_us;
 static bool s_caption_final, s_caption_started;
 /* Each group of eight transcript bytes carries a position in the 16 kHz
@@ -848,6 +856,7 @@ static bool run(uint32_t acts, bool allow_stop_drain = true)
                  s_call.call_id, muse_vc_end_caption(s_call.reason), (now - s_call.start_us) / 1e6,
                  (unsigned)s_frames_out, (unsigned)s_dropped_audio, (unsigned)s_bad_audio, (unsigned)s_bad_lines,
                  (unsigned)s_lines.skipped);
+        if (s_max_wait_us) ESP_LOGI(TAG, "longest wait for audio: %d ms", (int)(s_max_wait_us / 1000));
         s_media_id = s_end_id = 0;
         if (!s_cleanup.active || strcmp(s_cleanup.call_id, s_call.call_id) != 0) {
             saved_clear(s_call.call_id);   /* ended, or never needed ending */
@@ -1246,6 +1255,7 @@ static void play(const muse_vc_event_t &ev, int64_t now)
         s_dropped_audio++;
         return;
     }
+    if (s_last_pcm_us && now - s_last_pcm_us > s_max_wait_us) s_max_wait_us = now - s_last_pcm_us;
     s_last_pcm_us = now;
     s_pcm_written += xStreamBufferSend(s_out, s_pcm, bytes, 0) / sizeof(int16_t);
     if (audible || muse_vc_peak(s_pcm, (size_t)n) >= MUSE_VC_AUDIBLE_PEAK) {
@@ -1620,6 +1630,7 @@ static bool begin_call(uint32_t gen)
     s_drop = false;
     s_end_was_sent = s_end_final = false;
     s_bad_lines = s_bad_audio = s_dropped_audio = s_frames_out = 0;
+    s_last_pcm_us = s_max_wait_us = 0;
     if (s_quit.load() || s_end_gen.load() == gen) {
         /* Quit, or hung up, while the platform kept the record: never place the call, and keep nothing of it. */
         saved_clear(id);
@@ -2019,6 +2030,8 @@ extern "C" void muse_voice_call_start(void)
     v_call = true;
     v_buffering = true;
     v_first_sample = 0;
+    v_jitter_ms = JITTER_MS;
+    v_audible_us = v_gap_us = 0;
     v_ptt = v_talking = v_overflow = false;
     drain_out();
     s_flush_ack.store(s_flush_req.load());
@@ -2152,20 +2165,34 @@ extern "C" size_t muse_voice_call_read_paced(int16_t *pcm, size_t frames, bool *
     }
     size_t available = xStreamBufferBytesAvailable(s_out) / sizeof(int16_t);
     if (!available) {
+        if (!v_buffering && now_us() - v_audible_us < 100000) v_gap_us = now_us();   /* ran dry mid-word */
         v_buffering = true;
         v_first_sample = 0;
     } else if (v_buffering) {
         int64_t now = now_us();
         if (!v_first_sample) v_first_sample = now;
-        /* Three 20 ms blocks absorb a short delivery gap. A final short
-         * packet is released at the deadline even if nothing follows it. */
-        v_buffering = available < MUSE_VC_MIC_RATE * 60 / 1000 && now - v_first_sample < 60000;
+        /* v_jitter_ms of audio (three 20 ms blocks by default) absorbs a
+         * delivery gap. A final short packet is released at the deadline
+         * even if nothing follows it; a deeper buffer gives late audio up
+         * to 0.5 s more. */
+        int extra_ms = v_jitter_ms - 60 < 500 ? v_jitter_ms - 60 : 500;
+        v_buffering = available < (size_t)(MUSE_VC_MIC_RATE / 1000 * v_jitter_ms) &&
+                      now - v_first_sample < (v_jitter_ms + extra_ms) * 1000LL;
+        if (!v_buffering && v_gap_us) {
+            if (now - v_gap_us < GAP_MAX_US) {
+                if (v_jitter_ms < JITTER_MAX_MS) v_jitter_ms += JITTER_MS;
+                ESP_LOGI(TAG, "playback gap: %d ms; buffer now %d ms", (int)((now - v_gap_us) / 1000), v_jitter_ms);
+            }
+            v_gap_us = 0;
+        }
     }
     if (v_buffering) {
         *flushed = false;
         return 0;
     }
-    return muse_voice_call_read(pcm, frames, flushed);
+    size_t n = muse_voice_call_read(pcm, frames, flushed);
+    if (n && muse_vc_peak(pcm, n) >= MUSE_VC_AUDIBLE_PEAK) v_audible_us = now_us();
+    return n;
 }
 
 extern "C" muse_voice_call_ev_t muse_voice_call_event(char *text, size_t cap)

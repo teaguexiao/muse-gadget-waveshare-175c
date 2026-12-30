@@ -1,4 +1,5 @@
 # Copyright (c) Meta Platforms, Inc. and affiliates.
+# Modified for muse-gadget-waveshare-175c by teaguexiao; see .github/CHANGES.md.
 #
 # Licensed under the Apache License, Version 2.0 (the "License");
 # you may not use this file except in compliance with the License.
@@ -433,7 +434,7 @@ class VoiceCallSession(unittest.TestCase):
              'ptt_end_mid_pump', 'barge_resync', 'ptt_stop_drains_deferred', 'ptt_stop_discards_ineligible',
              'ptt_stop_paced_ack_only', 'ptt_stop_paced_ack_eof', 'ptt_stop_paced_eof_ack', 'ptt_stop_paced_output_only',
              'ptt_stop_no_progress_deadline', 'ptt_stop_paced_interrupts', 'hands_free_working',
-             'hands_free_interrupted_settle', 'hands_free_early_media_and_keep_cap', 'long_call_captions', 'hands_free_playout', 'caption_waits_for_speaker',
+             'hands_free_interrupted_settle', 'hands_free_early_media_and_keep_cap', 'long_call_captions', 'hands_free_playout', 'hands_free_deep_playout', 'caption_waits_for_speaker',
              'caption_not_utf8', 'hang_up_while_connecting', 'saved_lifecycle', 'quit_open_call', 'quit_unanswered',
              'quit_idle', 'saved_crash', 'saved_restart', 'saved_restart_bounded', 'saved_nothing', 'device_barge_in',
              'device_barge_in_resync', 'device_barge_in_late_done', 'quit_pending_start', 'quit_while_connecting',
@@ -579,6 +580,10 @@ class VoiceCallSession(unittest.TestCase):
 
     def test_hands_free_playback_is_ordered_and_cushioned(self):
         self.run_case('hands_free_playout')
+
+    def test_a_deeper_buffer_waits_for_more_and_grows_at_each_gap(self):
+        deep = self.build_call('deep_playout', '-DCONFIG_MUSE_ENABLED=1', '-DCONFIG_MUSE_REALTIME_VOICE_JITTER_MS=400')
+        self.run_case('hands_free_deep_playout', deep)
 
     def test_long_streamed_and_final_only_captions(self):
         self.run_case('long_call_captions')

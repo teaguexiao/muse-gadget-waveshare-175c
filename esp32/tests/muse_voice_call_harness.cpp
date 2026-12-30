@@ -1,5 +1,6 @@
 /*
  * Copyright (c) Meta Platforms, Inc. and affiliates.
+ * Modified for muse-gadget-waveshare-175c by teaguexiao; see .github/CHANGES.md.
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -4008,6 +4009,38 @@ static void caption_not_utf8(void)
     }
 }
 
+/* Built with a 400 ms buffer: that much comes before anything plays, and a gap in a reply deepens it. */
+static void hands_free_deep_playout(void)
+{
+    int64_t id = live_call();
+    int16_t pcm[640];
+    bool flushed;
+    auto more = [&](int ms) { for (int i = 0; i < ms; i += 40) line(id, cavd_id(10000, "a")); };
+    auto reads = [&] { return muse_voice_call_read_paced(pcm, 640, &flushed) == 640; };
+    more(360);
+    assert(!reads());
+    more(40);
+    int played = 0;
+    while (reads()) played++;
+    assert(played >= 9);
+    more(400);
+    poll(1, 300000);
+    assert(reads());          /* the first gap: still 400 ms, and 800 from now on */
+    while (reads()) {}
+    more(400);
+    assert(!reads());
+    more(400);
+    assert(reads());
+    while (reads()) {}
+    more(40);                 /* the end of a reply comes out on its own */
+    assert(!reads());
+    poll(1, 2300000);
+    assert(muse_voice_call_read_paced(pcm, 640, &flushed) > 0);
+    muse_voice_call_end();
+    serve_ending(id);
+    expect_event(MUSE_VOICE_CALL_EV_ENDED);
+}
+
 static void hands_free_playout(void)
 {
     int64_t id = live_call();
@@ -4785,7 +4818,7 @@ int main(int argc, char **argv)
                                     ptt_stop_discards_ineligible, ptt_stop_paced_ack_only, ptt_stop_paced_ack_eof,
                                     ptt_stop_paced_eof_ack, ptt_stop_paced_output_only, ptt_stop_no_progress_deadline,
                                     ptt_stop_paced_interrupts, hands_free_working,
-                                    hands_free_interrupted_settle, hands_free_early_media_and_keep_cap, long_call_captions, hands_free_playout, caption_waits_for_speaker,
+                                    hands_free_interrupted_settle, hands_free_early_media_and_keep_cap, long_call_captions, hands_free_playout, hands_free_deep_playout, caption_waits_for_speaker,
                                     caption_not_utf8, hang_up_while_connecting, saved_lifecycle, quit_open_call,
                                     quit_unanswered, quit_idle, saved_crash, saved_restart, saved_restart_bounded,
                                     saved_nothing, device_barge_in,

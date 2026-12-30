@@ -1,5 +1,6 @@
 /*
  * Copyright (c) Meta Platforms, Inc. and affiliates.
+ * Modified for muse-gadget-waveshare-175c by teaguexiao; see .github/CHANGES.md.
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -21,6 +22,9 @@
 #define CONFIG_MUSE_REALTIME_VOICE 1
 #define CONFIG_MUSE_REALTIME_VOICE_APP_ID "hatch-web"
 #define CONFIG_MUSE_REALTIME_VOICE_IDLE_S 45
+#ifndef CONFIG_MUSE_REALTIME_VOICE_JITTER_MS
+#define CONFIG_MUSE_REALTIME_VOICE_JITTER_MS 60
+#endif
 #define CONFIG_MUSE_REALTIME_VOICE_MAX_S 900
 #if !defined(CONFIG_MUSE_REALTIME_VOICE_CALL_REGISTER) && !defined(MUSE_TEST_CALL_REGISTER_UNDEFINED)   /* (or off) */
 #define CONFIG_MUSE_REALTIME_VOICE_CALL_REGISTER 1   /* (the harness stands in for the session's half) */
