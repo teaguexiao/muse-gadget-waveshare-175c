@@ -1,4 +1,5 @@
 # Copyright (c) Meta Platforms, Inc. and affiliates.
+# Modified for muse-gadget-waveshare-175c by teaguexiao; see .github/CHANGES.md.
 #
 # Licensed under the Apache License, Version 2.0 (the "License");
 # you may not use this file except in compliance with the License.
@@ -641,6 +642,17 @@ menu "Muse"
             high. devices/sdkconfig.muse-esp-mosaico-camera turns it on with
             the sensors' settings.
 
+    config MUSE_CLASSIC_FACE
+        bool "Keep the face of a Wi-Fi build on a BLE gadget"
+        depends on MUSE_ENABLED && MUSE_GADGET_BLE_AUDIO
+        default n
+        help
+            A build with musegadgets BLE audio opens on the v1.0 home (clock,
+            Speaker and Call buttons, Status page, passcode), with Muse
+            smaller and elsewhere. With this it keeps the face the board's
+            Wi-Fi build has: Muse, the captions and the status row where
+            they are there. No Call button, Status page or passcode then.
+
     config MUSE_CJK_FONT
         bool "Show Chinese, Japanese and Korean in captions"
         depends on MUSE_ENABLED
@@ -682,11 +694,25 @@ menu "Muse"
             Takes about 770 KB of flash, against about 1.2 MB. E-paper boards
             draw Unifont only.
 
-    config MUSE_CJK_FONT_24
-        bool "Draw Korean captions at 24 px with Noto Sans KR"
-        depends on MUSE_CJK_FONT && !MUSE_CJK_FONT_NOTO && MUSE_BOARD_ESP_MOSAICO
+    config MUSE_CJK_FONT_SC_24
+        bool "Draw Chinese captions at 24 px with Noto Sans SC"
+        depends on MUSE_CJK_FONT && !MUSE_CJK_FONT_NOTO && MUSE_BOARD_WAVESHARE_S3_175C
         default n
-        select LV_FONT_FMT_TXT_LARGE
+        help
+            On the 1.75C, whose 16 px captions are 1.5 mm tall: Noto Sans SC
+            Medium at 24 px, 2 bpp, with the layout CONFIG_MUSE_CJK_FONT_24
+            has for the ESP-Mosaico's Korean; Muse and the English captions
+            under it stay where they are without it. Covers ASCII, punctuation,
+            kana, GB2312, the rest of the common standard characters and
+            many that names use, no Hangul: Traditional-only hanzi and
+            Korean show as boxes. Takes about 1.1 MB of flash, and as much PSRAM where rodata runs from it.
+
+    config MUSE_CJK_FONT_24
+        bool "Draw Korean captions at 24 px with Noto Sans KR" if !MUSE_CJK_FONT_SC_24
+        depends on MUSE_CJK_FONT && !MUSE_CJK_FONT_NOTO && (MUSE_BOARD_ESP_MOSAICO || MUSE_CJK_FONT_SC_24)
+        default y if MUSE_CJK_FONT_SC_24
+        default n
+        select LV_FONT_FMT_TXT_LARGE if !MUSE_CJK_FONT_SC_24
         help
             Uses Noto Sans KR Medium at 24 px, 2 bpp, as the caption font
             instead of unscii-16 plus the 16 px fallback: ASCII, Latin-1
@@ -983,6 +1009,29 @@ menu "Muse"
             A second of a note takes about 31 KB, so the longest, 15
             seconds, takes 469 KB.
 
+    config MUSE_NATIVE_TTS
+        bool "Speak voice-note replies in Muse's own voice"
+        depends on MUSE_VOICE_SESSION
+        default n
+        help
+            A voice note asks for a spoken reply (output_modality "voice"),
+            and each reply message's MP3 comes from Muse's VM over the voice
+            session's connection, as the Linux SDK's stream_tts() gets it
+            (/api/voice/tts-stream, else /voice/tts-stream). Captions follow
+            it. With the speaker off,
+            or when the VM returns no speech, the reply is shown in silence
+            as without this. A muse_tts.h provider isn't asked then.
+
+    config MUSE_NATIVE_TTS_PREBUFFER_KB
+        int "Least KB of a spoken reply's MP3 to hold before it plays"
+        depends on MUSE_NATIVE_TTS
+        range 1 128
+        default 16
+        help
+            Playback starts once this much is here and the rest, at the rate
+            it's coming, will be in time (or all of it is here); so a slow
+            link starts later rather than stopping midway.
+
     config MUSE_REALTIME_VOICE
         bool "Live voice calls with Muse (experimental)"
         depends on (MUSE_VOICE_SESSION || HOMEHUB_VOICE) && SPIRAM
@@ -1053,6 +1102,17 @@ if MUSE_REALTIME_VOICE
         int "Longest call, in seconds"
         range 60 7200
         default 900
+
+    config MUSE_REALTIME_VOICE_JITTER_MS
+        int "Reply audio held before it plays, in ms"
+        range 60 1000
+        default 60
+        help
+            Audio from Muse waits until this much has come, so a late packet
+            isn't a gap in the voice. It delays each reply as much. Above 60,
+            each gap heard in a reply also deepens it by this much again for
+            the rest of the call, up to four times. Raise it where the way to
+            Muse's servers is slow or uneven.
 
     config MUSE_REALTIME_VOICE_GREETING
         bool "Muse says hello when a call starts"

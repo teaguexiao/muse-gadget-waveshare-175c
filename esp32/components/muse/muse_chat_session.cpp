@@ -1,5 +1,6 @@
 /*
  * Copyright (c) Meta Platforms, Inc. and affiliates.
+ * Modified for muse-gadget-waveshare-175c by teaguexiao; see .github/CHANGES.md.
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -86,6 +87,7 @@ extern "C" {
 #include "muse_wifi.h"
 }
 #include "muse_chat_priv.h"
+#include "muse_server_hosts.h"
 #include "muse_options.h"
 #include "muse_tts.h"
 #include "sdkconfig.h"
@@ -136,7 +138,11 @@ static const char *TAG = "muse_chat_session";
 #define IN_BYTES (MIC_RATE * 2 * 2)        /* 2 s of mic backlog while connecting */
 #define OUT_BYTES (MIC_RATE * 2 * 1)       /* 1 s of decoded reply */
 #else
+#if CONFIG_MUSE_NATIVE_TTS && CONFIG_MUSE_GADGET_BLE_AUDIO
+#define MP3_BUF (256 * 1024)               /* 16 s of Muse's own voice: a BLE gadget needs the PSRAM */
+#else
 #define MP3_BUF (512 * 1024)
+#endif
 #define IN_BYTES (MIC_RATE * 2 * 8)        /* 8 s of mic backlog while connecting */
 #define OUT_BYTES (MIC_RATE * 2 * 2)       /* 2 s of decoded reply */
 #endif
@@ -248,6 +254,9 @@ struct conn_t {
 
 static conn_t s_conn;
 static bool s_connected;
+static std::atomic<bool> s_idle_closed{false};   /* closed for being idle: the next turn opens it again */
+/* The voice turn whose end goes out, or has (muse_chat_turn_withdraw()). */
+static std::atomic<uint32_t> s_committed{0};
 static muse_account_vm_t s_vm;       /* cached per-VM credentials */
 static bool s_vm_direct;           /* s_vm.vm_token is the device token itself */
 /* How to authenticate on s_vm: a keyed device's VM gets the device-key
@@ -376,7 +385,17 @@ struct turn_t {
     /* TTS */
     int tts_msg;             /* message being fetched (or shown, speaker off), or -1 */
     bool silent;             /* speaker off: tts_msg is paced by silence, not fetched */
-    bool spoken;             /* tts_msg's MP3 comes from the muse_tts.h provider */
+    bool spoken;             /* tts_msg's MP3 comes from the muse_tts.h provider, or Muse */
+#if CONFIG_MUSE_NATIVE_TTS
+    bool native;             /* ... from Muse (native_speak) */
+    bool filling;            /* its playback waits for more MP3 */
+    int native_try;          /* the next of NATIVE_TRIES */
+    int64_t native_us;       /* when it was asked for */
+    int64_t native_first_us; /* when its first bytes came */
+    size_t native_bytes;     /* MP3 received for it */
+    int native_gaps;         /* times it ran dry */
+    int native_peak;         /* loudest sample decoded from it */
+#endif
     bool taken_back;         /* the reply shown was emptied with nothing in its place: the caption shows nothing */
     uint8_t *mp3;            /* MP3_BUF */
     size_t mp3_len;
@@ -1483,6 +1502,7 @@ static bool connect_once(char *err, size_t err_cap, int *http_status)
     int64_t t0 = now_us();
     if (network_proxy_tls_connect(s_host, strlen(s_host), NOISE_PORT, &cfg, c.tls) != 1) {
         snprintf(err, err_cap, "Can't reach %s", s_host);
+        if (muse_server_noise_allowed(s_host)) network_proxy_dns_forget();   // look it up again next time
 #if CONFIG_ESP_TLS_CLIENT_SESSION_TICKETS
         tls_resume_forget();   // never retry with a session that may be what failed
 #endif
@@ -1544,6 +1564,7 @@ static bool connect_once(char *err, size_t err_cap, int *http_status)
     c.next_id = 1;
     c.last_rx_us = c.last_ping_us = c.last_use_us = now_us();
     s_connected = true;
+    s_idle_closed = false;
     if (!open_subscription()) {
         strlcpy(err, "Subscribe failed", err_cap);
         return false;
@@ -1588,6 +1609,7 @@ static bool ensure_connected(void)
         break;
     }
     ESP_LOGW(TAG, "connect failed: %s", err);
+    s_idle_closed = false;
     muse_chat_report(MUSE_CHAT_UNREACHABLE, err);
     return false;
 }
@@ -2002,6 +2024,12 @@ static bool record_note(void)
         turn_fail("DIDN'T CATCH THAT");   /* resets the half-sent request */
         return true;
     }
+    /* Said before the end goes, and the turn checked after: one taken back meanwhile (muse_chat_turn_withdraw(), which
+     * looks in the other order) never goes. */
+    s_committed = s_turn.gen;
+    if (s_turn.gen != s_gen.load()) {
+        return true;
+    }
 #if CONFIG_MUSE_PHOTO_NOTES
     if (s_turn.photo) {
         if ((s_turn.note_len && !send_note_part(false)) || !send_note_photo()) {
@@ -2106,7 +2134,7 @@ static void post_chat(const char *text)
     }
     ESP_LOGI(TAG, "heard: \"%s\"", text);
     emit(MUSE_CHAT_EV_HEARD, text);
-    send_chat(text, "text", true);
+    send_chat(text, MUSE_CHAT_SPOKEN_MODALITY, true);
 }
 
 /* A typed turn: the text goes straight to the chat. */
@@ -3446,30 +3474,150 @@ extern "C" void muse_tts_set_provider(const muse_tts_provider_t *provider)
     s_tts.store(provider);
 }
 
-/* Asks the provider to speak message i. True if it took it: the MP3 state is
- * reset for decode(), which tts_pump() feeds. */
+/* The MP3 state for a new spoken message. */
+static void mp3_reset(void)
+{
+    s_turn.mp3_len = 0;
+    s_turn.mp3_ended = false;
+    s_turn.kbps = 0;
+    s_turn.down_rate = 0;
+    mp3dec_init(&s_turn.dec);
+}
+
+#if CONFIG_MUSE_NATIVE_TTS
+/*
+ * Muse's own voice for a reply message, an MP3 from the VM on this connection:
+ * the request the Linux SDK's LinkSession.stream_tts() makes
+ * (linux/src/musegadget/link_client.py), for a reply asked for with
+ * output_modality "voice", with the same older path after a 404. Its shape
+ * here is adapted from bowwow-muse-ai-stick (github.com/bowwowxx/bowwow-muse-ai-stick,
+ * commit 4d6f01c, esp32/components/muse/muse_chat_session.cpp, Apache-2.0).
+ * The buffering, the timeout and the fit with the muse_tts.h code are this
+ * file's. Not a muse_tts.h provider: one is given a message's text, and this
+ * needs its id and this connection.
+ */
+#define NATIVE_TTS_WAIT_US (20 * 1000000LL)   /* with no MP3 by then, the reply is shown in silence */
+
+/* The ways to ask, each tried after the one before says 404. This file knows
+ * a message by its bare id (muse_chat_message_key), and the VM was seen to
+ * answer 404 to that on both paths and to have the speech under the name the
+ * transcript gives the message, "assistant-msg-<id>". So that name goes first,
+ * then the id as it is, on the current path and then the older one. */
+static const struct { const char *path, *prefix; } NATIVE_TRIES[] = {
+    { "/api/voice/tts-stream", MUSE_CHAT_ROW_PREFIX },
+    { "/api/voice/tts-stream", "" },
+    { "/voice/tts-stream", MUSE_CHAT_ROW_PREFIX },
+    { "/voice/tts-stream", "" },
+};
+#define NATIVE_TRIES_N ((int)(sizeof(NATIVE_TRIES) / sizeof(NATIVE_TRIES[0])))
+
+static bool native_open(int i)
+{
+    if (s_turn.native_try >= NATIVE_TRIES_N) {
+        return false;
+    }
+    char path[96 + 3 * sizeof(s_turn.msgs[0].id)];
+    const auto &way = NATIVE_TRIES[s_turn.native_try++];
+    size_t o = (size_t)snprintf(path, sizeof(path), "%s?message_id=%s", way.path, way.prefix);
+    for (const char *c = s_turn.msgs[i].id; *c && o + 4 < sizeof(path); c++) {
+        if (isalnum((unsigned char)*c) || strchr("-_.~", *c)) {
+            path[o++] = *c;
+        } else {
+            o += (size_t)snprintf(path + o, sizeof(path) - o, "%%%02X", (unsigned char)*c);
+        }
+    }
+    path[o] = '\0';
+    int64_t id = open_stream(K_TTS, "GET", path, nullptr, "audio/mpeg", nullptr, true);
+    stream_t *s = id ? find_stream(id) : nullptr;
+    if (s) {
+        s->msg = i;
+    }
+    return s != nullptr;
+}
+
+static bool native_speak(int i)
+{
+    if (!muse_settings_speaker_on() || !s_turn.msgs[i].id[0]) {
+        return false;
+    }
+    s_turn.native_try = 0;
+    if (!native_open(i)) {
+        return false;
+    }
+    mp3_reset();
+    s_turn.msgs[i].pcm_frames = 0;
+    s_turn.spoken = s_turn.native = s_turn.filling = true;
+    s_turn.silent = false;
+    s_turn.native_us = now_us();
+    s_turn.native_bytes = 0;
+    s_turn.native_peak = s_turn.native_gaps = 0;
+    return true;
+}
+
+/* Whether enough of the MP3 (128 kbps, about NATIVE_BYTES_PER_TEXT for each
+ * byte of its text) is here to play on without running dry: the rest, at the
+ * rate it has come so far less a fifth, arrives before it's needed. */
+#define NATIVE_BYTES_PER_S 16000
+#define NATIVE_BYTES_PER_TEXT 1050
+static bool native_enough(size_t text_len)
+{
+    size_t need = CONFIG_MUSE_NATIVE_TTS_PREBUFFER_KB * 1024;
+    if (s_turn.mp3_len >= MP3_BUF - MP3_POLL_ROOM - 16 * 1024) {
+        return true;   /* a long one: the buffer itself has to be let go */
+    }
+    int64_t us = now_us() - s_turn.native_first_us;
+    if (s_turn.mp3_len < need || us < 500000) {
+        return false;
+    }
+    int64_t total = (int64_t)text_len * NATIVE_BYTES_PER_TEXT;
+    int64_t rest = total - (int64_t)s_turn.native_bytes;
+    int64_t rate = (int64_t)s_turn.native_bytes * 1000000 / us * 4 / 5;
+    int64_t play_ms = ((int64_t)s_turn.mp3_len + (rest > 0 ? rest : 0)) * 1000 / NATIVE_BYTES_PER_S;
+    return rest <= 0 || rest * 1000 / (rate > 0 ? rate : 1) <= play_ms - 500;
+}
+
+static void native_cancel(void)
+{
+    s_turn.native = false;
+    for (auto &s : s_streams) {
+        if (s.kind == K_TTS) {
+            send_reset(s.id);
+        }
+    }
+}
+#endif
+
+/* Asks for message i to be spoken, by Muse (CONFIG_MUSE_NATIVE_TTS) or the
+ * provider. True if one took it: the MP3 state is reset for decode(), which
+ * the VM's stream or tts_pump() feeds. */
 static bool tts_speak(int i)
 {
     const muse_tts_provider_t *tts = s_tts.load();
     const char *text = s_turn.texts ? s_turn.texts + i * TEXT_MAX : nullptr;
     s_turn.spoken = false;
+#if CONFIG_MUSE_NATIVE_TTS
+    return text && text[0] && native_speak(i);
+#endif
     if (!tts || !text || !text[0] || !tts->start(text)) {
         return false;
     }
     s_turn.msgs[i].pcm_frames = 0;
     s_turn.spoken = true;
     s_turn.silent = false;
-    s_turn.mp3_len = 0;
-    s_turn.mp3_ended = false;
-    s_turn.kbps = 0;
-    s_turn.down_rate = 0;
-    mp3dec_init(&s_turn.dec);
+    mp3_reset();
     return true;
 }
 
 /* Drops the provider's request in flight, if it's speaking one. */
 static void tts_cancel(void)
 {
+#if CONFIG_MUSE_NATIVE_TTS
+    if (s_turn.native) {
+        native_cancel();
+        s_turn.spoken = false;
+        return;
+    }
+#endif
     const muse_tts_provider_t *tts = s_tts.load();
     if (s_turn.spoken && tts) {
         tts->cancel();
@@ -3497,6 +3645,16 @@ static void pace_shown(msg_t &m, int i)
 static void tts_pump(void)
 {
     const muse_tts_provider_t *tts = s_tts.load();
+#if CONFIG_MUSE_NATIVE_TTS
+    if (s_turn.native) {
+        if (!s_turn.native_bytes && !s_turn.mp3_ended && now_us() - s_turn.native_us > NATIVE_TTS_WAIT_US) {
+            ESP_LOGW(TAG, "no speech from Muse in time; showing the message without it");
+            tts_cancel();
+            pace_shown(s_turn.msgs[s_turn.tts_msg], s_turn.tts_msg);
+        }
+        return;   /* tts_data() takes its MP3 */
+    }
+#endif
     if (!tts || s_turn.mp3_ended) {
         return;
     }
@@ -3595,6 +3753,14 @@ static void tts_data(const uint8_t *data, size_t len)
         ESP_LOGW(TAG, "MP3 buffer full, dropping %u bytes", (unsigned)len);
         len = MP3_BUF - s_turn.mp3_len;
     }
+#if CONFIG_MUSE_NATIVE_TTS
+    if (!s_turn.native_bytes) s_turn.native_first_us = now_us();
+    if (!s_turn.native_bytes && len >= 4) {
+        ESP_LOGI(TAG, "speech: first bytes %02x %02x %02x %02x after %d ms", data[0], data[1], data[2], data[3],
+                 (int)((now_us() - s_turn.native_us) / 1000));
+    }
+    s_turn.native_bytes += len;
+#endif
     mark(M_MP3);
     memcpy(s_turn.mp3 + s_turn.mp3_len, data, len);
     s_turn.mp3_len += len;
@@ -3603,10 +3769,27 @@ static void tts_data(const uint8_t *data, size_t len)
 static void tts_end(stream_t *s, bool ok)
 {
     int i = s->msg;
+#if CONFIG_MUSE_NATIVE_TTS
+    int status = s->status;
+#endif
     close_stream(s);
     if (i < 0 || i != s_turn.tts_msg) {
         return;
     }
+#if CONFIG_MUSE_NATIVE_TTS
+    if (s_turn.native) {
+        ESP_LOGI(TAG, "speech: HTTP %d, %u bytes in %d ms%s", status, (unsigned)s_turn.native_bytes,
+                 (int)((now_us() - s_turn.native_us) / 1000), ok ? "" : ", failed");
+        if (!ok && !s_turn.native_bytes) {
+            if (status == 404 && native_open(i)) return;
+            s_turn.native = s_turn.spoken = false;
+            pace_shown(s_turn.msgs[i], i);
+            return;
+        }
+        s_turn.mp3_ended = true;   /* cut short, what came still plays */
+        return;
+    }
+#endif
     if (ok) {
         s_turn.mp3_ended = true;   /* decode() drains the rest, then finishes */
     } else {
@@ -3675,6 +3858,23 @@ static void decode(void)
      */
     size_t hold = s_turn.mp3_ended ? 0 : MP3_HOLD;
     size_t off = 0;
+#if CONFIG_MUSE_NATIVE_TTS
+    if (s_turn.native && !s_turn.mp3_ended) {
+        if (!s_turn.filling && s_turn.mp3_len <= hold && xStreamBufferIsEmpty(s_out)) {
+            s_turn.native_gaps++;
+            ESP_LOGI(TAG, "speech: ran dry at %u bytes, buffering", (unsigned)s_turn.native_bytes);
+            s_turn.filling = true;
+        }
+        if (s_turn.filling && !native_enough(s_turn.msgs[s_turn.tts_msg].len)) {
+            return;
+        }
+        if (s_turn.filling) {
+            ESP_LOGI(TAG, "speech: playing with %u bytes held, %d ms after the first", (unsigned)s_turn.mp3_len,
+                     (int)((now_us() - s_turn.native_first_us) / 1000));
+        }
+        s_turn.filling = false;
+    }
+#endif
     while (s_turn.mp3_len - off > hold &&
            xStreamBufferSpacesAvailable(s_out) >= (MINIMP3_MAX_SAMPLES_PER_FRAME / 2 + 8) * sizeof(int16_t)) {
         mp3dec_frame_info_t info;
@@ -3700,6 +3900,12 @@ static void decode(void)
             resampler_init(&s_turn.down, info.hz, MIC_RATE);
         }
         size_t n = resample(&s_turn.down, s_pcm, samples, s_pcm16);
+#if CONFIG_MUSE_NATIVE_TTS
+        for (size_t k = 0; k < n; k++) {
+            int a = s_pcm16[k] < 0 ? -s_pcm16[k] : s_pcm16[k];
+            if (a > s_turn.native_peak) s_turn.native_peak = a;
+        }
+#endif
         if (s_turn.gen == s_gen.load()) {
             mark(M_AUDIO);
             xStreamBufferSend(s_out, s_pcm16, n * sizeof(int16_t), 0);
@@ -3727,6 +3933,12 @@ static void decode(void)
             pace_shown(m, s_turn.tts_msg);
             return;
         }
+#if CONFIG_MUSE_NATIVE_TTS
+        if (s_turn.native) {
+            ESP_LOGI(TAG, "speech: decoded %.2f s, peak %d, %d gap(s)",
+                     (double)(s_turn.pcm_out - m.pcm_start) / MIC_RATE, s_turn.native_peak, s_turn.native_gaps);
+        }
+#endif
         m.pcm_end = s_turn.pcm_out;
         m.pcm_frames = s_turn.pcm_out - m.pcm_start;
         m.tts = TTS_FINISHED;
@@ -4944,6 +5156,7 @@ static void chat_task(void *arg)
             drop_connection("server went quiet");
         } else if (s_turn.phase == P_IDLE && !call_busy() && !s_pending.active && !muse_options_waiting() && t - s_conn.last_use_us > IDLE_CLOSE_US) {
             disconnect("idle");
+            s_idle_closed = true;
             muse_chat_report(MUSE_CHAT_UNTESTED, "");
             s_auto_next_us = INT64_MAX;   /* the next turn connects */
         } else if (t - s_conn.last_ping_us > PING_US) {
@@ -5061,6 +5274,21 @@ extern "C" void muse_chat_forget(void)
 extern "C" bool muse_chat_ready(void)
 {
     return s_cmds && muse_chat_configured() && muse_wifi_connected();
+}
+
+extern "C" bool muse_chat_up(void)
+{
+    return muse_chat_ready() && (s_connected || (s_idle_closed && muse_link_state() == MUSE_LINK_ONLINE));
+}
+
+extern "C" int muse_chat_turn_withdraw(void)
+{
+    uint32_t gen = s_gen.load();
+    if (s_committed == gen) {
+        return 0;
+    }
+    muse_chat_turn_cancel();
+    return s_committed == gen ? -1 : 1;
 }
 
 #if CONFIG_MUSE_RESEND_NOTES

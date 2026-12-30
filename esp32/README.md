@@ -266,6 +266,18 @@ are omitted. Full UI boards answer `saving` and then `saved` (or a storage
 error) after the keeper writes and reads back the value. Headless boards answer
 `saved` after readback; the change applies to subsequent cloud connections.
 
+## Spoken replies to voice notes
+
+`CONFIG_MUSE_NATIVE_TTS` (off by default; `devices/sdkconfig.muse-native-tts`)
+answers a voice note over Wi-Fi aloud in Muse's own voice: the reply's MP3
+comes from the gadget's own Muse VM over the voice session's connection, with
+the request the Linux SDK's `stream_tts()` makes, and starts once the rest will
+arrive in time at the rate it's coming. When the VM has no speech for a reply,
+or with the speaker off, the reply is shown in silence as without it. The
+request's code is adapted from
+[bowwow-muse-ai-stick](https://github.com/bowwowxx/bowwow-muse-ai-stick)
+(Apache-2.0).
+
 ## Per-network gateway and DNS
 
 A network can use another router on the same LAN than the one its DHCP

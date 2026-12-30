@@ -1,5 +1,6 @@
 /*
  * Copyright (c) Meta Platforms, Inc. and affiliates.
+ * Modified for muse-gadget-waveshare-175c by teaguexiao; see .github/CHANGES.md.
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -133,11 +134,18 @@ static inline size_t muse_chat_node_field(char *out, size_t cap, const char *nod
  * microcontroller voice device, so Muse answers in short plain sentences.
  * Typed turns leave it out. */
 #define MUSE_CHAT_SPOKEN_DEVICE "mcu-wearable"
+/* Spoken turns' output_modality: "voice" has Muse speak the reply, which
+ * CONFIG_MUSE_NATIVE_TTS fetches. Typed turns stay "text". */
+#if CONFIG_MUSE_NATIVE_TTS
+#define MUSE_CHAT_SPOKEN_MODALITY "voice"
+#else
+#define MUSE_CHAT_SPOKEN_MODALITY "text"
+#endif
 
 /* A voice note is a POST /chat/stream body: the head (muse_note_head:
  * {"node_id":..., then NOTE_FIELDS), a base64 WAV, NOTE_TAIL. */
 #define MUSE_NOTE_FIELDS \
-    "\"message\":\"\",\"output_modality\":\"text\",\"device\":\"" MUSE_CHAT_SPOKEN_DEVICE "\"," \
+    "\"message\":\"\",\"output_modality\":\"" MUSE_CHAT_SPOKEN_MODALITY "\",\"device\":\"" MUSE_CHAT_SPOKEN_DEVICE "\"," \
     "\"items\":[{\"type\":\"file\"," \
     "\"mime_type\":\"audio/wav\",\"filename\":\"voice_note.wav\",\"data_base64\":\""
 #define MUSE_CHAT_NOTE_TAIL "\"}]}"
