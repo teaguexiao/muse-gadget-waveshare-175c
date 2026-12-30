@@ -82,6 +82,10 @@ gitleaks git --log-opts="upstream/main..HEAD" .       # no tokens or other secre
 Clang on macOS gives a few warnings that gcc in CI doesn't, and some tests fail to compile because of them. Upstream's
 own code does the same, so run the test on `upstream/main` first to see whether we caused the failure.
 
+`test.sh` runs the tests chosen for what this project changes, not all of upstream's. If you run them all in CI's image,
+eight modules fail on upstream's own code too, only for want of what they need there: Pillow for the pixel avatar ones,
+and another board's FreeInk sources for the e-ink ones.
+
 Then go through this list on a real board. Back up the whole flash before you start (see
 [the README](README.md#flash)). The features are already in use on the author's own board; the current public version is
 still waiting for this round. If you have the board, you're welcome to run it and post the result in an issue or pull

@@ -11,7 +11,7 @@
 > **第一次刷机之前，必须先备份原来的固件。** 刷机有风险，见[刷机](#刷机)。
 >
 > 下面这些功能，作者自己的 1.75C 已经在用。公开的这份代码后来又合并了较新的上游更新，也修了一些问题，
-> 已经编译成功、通过测试，但还没有重新刷到那块板子上。
+> 已经编译成功，并通过了本项目选定的相关测试，但还没有重新刷到那块板子上。
 
 [修改清单](CHANGES.md)（英文） · [跟上游同步](SYNCING.md)（英文） · [上游 README](../README.md)（英文）
 
@@ -59,7 +59,7 @@
 
 这里的功能，作者自己的 1.75C 已经在用。公开的这份代码后来又合并了较新的上游更新，也修了一些问题，
 **还没有重新刷到那块板子上**，所以暂时没有打版本标签。每次推送都由
-[CI](https://github.com/teaguexiao/muse-gadget-waveshare-175c/actions/workflows/waveshare-175c.yml) 编译和测试。
+[CI](https://github.com/teaguexiao/muse-gadget-waveshare-175c/actions/workflows/waveshare-175c.yml) 编译，并运行本项目选定的相关测试。
 如果你刷了，欢迎开 issue 说说结果。
 
 合并之前，在作者的 1.75C 上用过或试过的：

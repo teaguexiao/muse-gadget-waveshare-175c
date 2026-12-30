@@ -12,7 +12,8 @@ Muse firmware for the round **Waveshare ESP32-S3-Touch-AMOLED-1.75C**, based on 
 > **Back up the original firmware before you flash for the first time.** Flashing carries risk; see [Flash](#flash).
 >
 > The features below are already in use on the author's own 1.75C. This public copy has since taken in newer upstream
-> code and some fixes. It compiles and passes its tests, but hasn't been flashed to that board again yet.
+> code and some fixes. It compiles and passes the tests chosen for what this project changes, but hasn't been flashed to
+> that board again yet.
 
 [Changes from upstream](CHANGES.md) · [Syncing with upstream](SYNCING.md) · [Upstream README](../README.md)
 
@@ -62,7 +63,7 @@ Muse firmware for the round **Waveshare ESP32-S3-Touch-AMOLED-1.75C**, based on 
 
 The features here are already in use on the author's own 1.75C. The public code has since taken in newer upstream code
 and some fixes, and **hasn't been flashed to that board again yet**, so there's no release tag for now. Each push is
-built and tested by [CI](https://github.com/teaguexiao/muse-gadget-waveshare-175c/actions/workflows/waveshare-175c.yml).
+built, and run through the tests chosen for this project, by [CI](https://github.com/teaguexiao/muse-gadget-waveshare-175c/actions/workflows/waveshare-175c.yml).
 If you flash it, please open an issue and say how it went.
 
 Used or tried on the author's 1.75C, before that merge:
