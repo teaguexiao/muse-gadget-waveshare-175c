@@ -50,7 +50,11 @@ long t_recv(int, void *, size_t, int);
 #define close t_close
 #define sendto t_sendto
 #define recv t_recv
-#define setsockopt(fd, level, name, value, size) ((void)(value), 0)
+static inline int t_setsockopt(int fd, int level, int name, const void *value, size_t size) {
+    (void)fd, (void)level, (void)name, (void)value, (void)size;
+    return 0;
+}
+#define setsockopt t_setsockopt
 """
 
 HARNESS = r"""

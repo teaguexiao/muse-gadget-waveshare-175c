@@ -44,7 +44,13 @@ fi
 failed=()
 for t in $TESTS; do
     log=$(mktemp)
-    if python3 -m unittest "tests.$t" > "$log" 2>&1; then
+    # By file, as upstream's CI runs them: esp32/tests has no __init__.py, so
+    # an installed package called tests would win over it in "tests.NAME".
+    if [ ! -f "tests/$t.py" ]; then
+        echo "FAILED  $t: no tests/$t.py"; failed+=("$t"); rm -f "$log"; continue
+    fi
+    if python3 -m unittest discover -s tests -p "$t.py" > "$log" 2>&1 &&
+        ! { grep -q '^Ran 0 tests' "$log" && [ "$(tail -1 "$log")" = OK ]; }; then  # before Python 3.12, none is OK
         echo "ok      $t ($(tail -1 "$log"))"
     else
         echo "FAILED  $t"; tail -60 "$log"; failed+=("$t")

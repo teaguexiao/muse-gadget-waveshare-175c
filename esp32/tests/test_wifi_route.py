@@ -130,7 +130,13 @@ bool net_prefs_set_route(const char *s, const wifi_route_t *r) { if (strcmp(s, "
 bool net_prefs_get_route(const char *s, wifi_route_t *out) { memset(out, 0, sizeof(*out)); if (strcmp(s, "Office")) return false; *out = saved; return true; }
 static bool lwip_up;   /* esp_netif_init() ran: tcpip_exec aborts without it */
 static int listed, cleared;
-char *net_prefs_list_routes(void) { listed++; return cJSON_PrintUnformatted(cJSON_CreateArray()); }
+char *net_prefs_list_routes(void) {
+    listed++;
+    cJSON *none = cJSON_CreateArray();
+    char *text = cJSON_PrintUnformatted(none);
+    cJSON_Delete(none);
+    return text;
+}
 bool net_prefs_clear_routes(void) { cleared++; saved = (wifi_route_t){0}; return true; }
 static int checks;
 static void net_check_start(void) { checks++; printf("@net.check started\n"); }
