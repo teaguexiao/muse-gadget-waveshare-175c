@@ -692,6 +692,23 @@ bool mg_voice_audio(const int16_t *pcm, size_t frames)
     return true;
 }
 
+mg_delivery_t mg_voice_delivery(void)
+{
+    mg_lock();
+    mg_delivery_t d = mg_proto_capture_delivery(mg_proto_get());
+    mg_unlock();
+    return d;
+}
+
+bool mg_voice_room(void)
+{
+    mg_lock();
+    const mg_proto_t *p = mg_proto_get();
+    bool room = mg_proto_capture_held(p) <= p->capq.cap / 2;
+    mg_unlock();
+    return room;
+}
+
 static void end_live(mg_route_t route, bool keep);
 
 void mg_voice_end(bool keep)

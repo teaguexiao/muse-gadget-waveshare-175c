@@ -1,5 +1,6 @@
 /*
  * Copyright (c) Meta Platforms, Inc. and affiliates.
+ * Modified for muse-gadget-waveshare-175c by teaguexiao; see .github/CHANGES.md.
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -738,6 +739,14 @@ uint32_t mg_proto_capture_held(const mg_proto_t *p)
     return p->capq.wseq - p->capq.rseq;
 }
 
+mg_delivery_t mg_proto_capture_delivery(const mg_proto_t *p)
+{
+    const mg_capq_t *q = &p->capq;
+    return !q->turn_over ? MG_DELIVERY_PENDING
+           : !q->turn_sent ? MG_DELIVERY_NONE
+           : q->turn_ended && !q->turn_lost ? MG_DELIVERY_WHOLE : MG_DELIVERY_PART;
+}
+
 /* Gives the buffer back once nothing is held and no capture is open. */
 static void capq_release(mg_proto_t *p, bool force)
 {
@@ -759,6 +768,7 @@ static void capq_release(mg_proto_t *p, bool force)
 static void capq_reset(mg_proto_t *p)
 {
     mg_capq_t *q = &p->capq;
+    q->turn_over = true;   /* what of it hadn't gone won't (one that ended stays as it was) */
     q->nctl = 0;
     q->nlevels = 0;
     memset(&q->next_level, 0, sizeof(q->next_level));
@@ -861,6 +871,7 @@ static bool capq_drop_oldest(mg_capq_t *q)
     if (f > held) {
         f = held;
     }
+    q->turn_lost += (int32_t)(q->rseq - q->turn_at) >= 0;
     q->rseq += f;
     q->rpos = (q->rpos + f) % q->cap;
     q->utt_dropped++;
@@ -890,6 +901,7 @@ static bool capq_push(mg_proto_t *p, const uint8_t *d, size_t n)
         size_t fb = q->wfb ? q->wfb : 1;
         size_t keep = q->cap / fb * fb;
         q->utt_dropped += (uint32_t)((n - keep) / fb);
+        q->turn_lost++;
         d += n - keep;
         n = keep;
     }
@@ -997,6 +1009,9 @@ static bool capture_pump(mg_proto_t *p, bool worker)
                 q->rone = c->one;
             }
             if (c->end) {
+                if (c->turn_no == q->turn_no) {
+                    q->turn_over = q->turn_ended = true;
+                }
                 q->ends_sent++;
                 q->end_wait_ms = now_ms(p) - c->queued_ms;
                 q->end_sent_bytes = q->utt_sent;
@@ -1050,6 +1065,9 @@ static bool capture_pump(mg_proto_t *p, bool worker)
         if (!sent) {
             break;
         }
+        if ((int32_t)(q->rseq - q->turn_at) >= 0) {
+            q->turn_sent += (uint32_t)n;
+        }
         q->rseq += (uint32_t)n;
         q->rpos = (q->rpos + n) % q->cap;
         q->utt_sent += (uint32_t)n;
@@ -1097,6 +1115,7 @@ static bool capq_control(mg_proto_t *p, const uint8_t *m, size_t n, uint16_t fb,
     c->one = fb && n >= 2 && m[0] == mg_command_change_data_type && m[1] == mg_data_type_audio_opus;
     c->len = (uint8_t)n;
     c->end = end;
+    c->turn_no = q->turn_no;
     memcpy(c->msg, m, n);
     if (end) {
         /* Its level, in order with the ends before it (three turns at most wait). */
@@ -5657,6 +5676,10 @@ bool mg_proto_live_begin_fmt(mg_proto_t *p, const mg_audio_format_t *fmt)
     /* change_data_type through the capture's outbox: in order after what an
      * earlier utterance still holds, and never lost to a full stack. */
     capq_ensure(p, fmt);
+    p->capq.turn_no++;
+    p->capq.turn_over = p->capq.turn_ended = false;
+    p->capq.turn_at = p->capq.wseq;
+    p->capq.turn_sent = p->capq.turn_lost = 0;
     uint8_t m[10];
     size_t n = mg_codec_label(&p->data_fmt, m);
     capq_control(p, m, n, fmt->frame_bytes, false);
@@ -5709,6 +5732,7 @@ void mg_proto_live_end(mg_proto_t *p, bool notify_stop)
         uint8_t m = mg_command_stop_mic;
         capq_control(p, &m, 1, 0, true);
     } else {
+        p->capq.turn_over = true;
         capture_pump(p, false);
     }
 }

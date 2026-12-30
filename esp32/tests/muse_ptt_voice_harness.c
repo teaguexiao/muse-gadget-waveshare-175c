@@ -873,6 +873,12 @@ bool mg_voice_to_phone(bool wifi_ready, bool wifi_up) { return route_now(wifi_re
 static bool saved_to_phone;   /* a saved note goes to the phone: the mic isn't on, nor its ring */
 static bool begin_fails;
 static int phone_takes;   /* the phone leaves after this many frames of it (0: takes it all) */
+/* What the outbox says became of it (mg_proto_harness has the real one), and when the phone goes, after its end. */
+static mg_delivery_t delivery = MG_DELIVERY_WHOLE;
+mg_delivery_t mg_voice_delivery(void) { return delivery; }
+static bool link_stuck;
+bool mg_voice_room(void) { return !link_stuck; }
+static int64_t phone_leaves_us;
 /* What the client sees, in order: D button_down, U button_up, E the capture's end ([stop_mic]). */
 static char mg_order[32];
 static int mg_audio_fail_at;   /* the client stops the capture at this audio frame (0: never) */
@@ -1010,7 +1016,10 @@ bool mg_voice_playing(void) {
 }
 bool mg_voice_audible(void) { return audible_set ? client_audible : client_playing; }
 bool mg_voice_client_reports_state(void) { return true; }
-bool mg_voice_client_linked(void) { return client_ready || client_linked; }
+bool mg_voice_client_linked(void) {
+    if (phone_leaves_us && clock_us >= phone_leaves_us) client_ready = false;
+    return client_ready || client_linked;
+}
 static bool set_up = true;   /* a device token stored */
 bool muse_link_token_stored(void) { return set_up; }
 void mg_voice_face(const char *what) { (void)what; }
@@ -1960,7 +1969,7 @@ int main(int argc,char **argv) {
     }
 #if CONFIG_MUSE_RESEND_NOTES
 #if CONFIG_MUSE_GADGET_BLE_AUDIO
-    if(scenario>=390 && scenario<=396) {
+    if((scenario>=390 && scenario<=396) || (scenario>=900 && scenario<=902)) {
         /* Wi-Fi first, the phone there too, and Wi-Fi not reaching Muse. */
         clock_us=1000000;
         route_policy=MG_POLICY_WIFI_FIRST; client_ready=true; ready=true; session_down=true; saved_to_phone=true;
@@ -1991,9 +2000,62 @@ int main(int argc,char **argv) {
         if(scenario==393) {
             /* The phone leaves partway: the app may have what it got. */
             NOTE(); assert(!finish_note());
-            phone_takes=MUSE_AUDIO_RATE;
+            phone_takes=MUSE_AUDIO_RATE; delivery=MG_DELIVERY_PART;
             TO_PHONE();
-            assert(mg_begins==1 && mg_ends==1 && !s_held_count && !held_due() && !strcmp(caption,MAY_HAVE_IT));
+            assert(mg_begins==1 && mg_ends==1 && !s_held_count && !held_due() && !strcmp(caption,KEPT_FOR_YOU));
+            /* Kept, and nothing sends it by itself, however long that phone is back. */
+            assert(muse_voice_note_kept_s()==5);
+            for(int i=0;i<20;i++) { clock_us+=60*1000000LL; assert(!held_due() && muse_voice_note_kept_s()==5); }
+            /* The person does: once, whole. */
+            phone_takes=0; delivery=MG_DELIVERY_WHOLE; mg_frames=0;
+            muse_voice_note_kept_send(); TO_PHONE();
+            assert(mg_begins==2 && mg_frames==(int)len && !s_held_count && !muse_voice_note_kept_s() && !held_due());
+        }
+        if(scenario==900) {
+            /* None of it went: it stays, tried again further and further apart, and goes whole in the end. */
+            NOTE(); assert(!finish_note());
+            phone_takes=1; delivery=MG_DELIVERY_NONE;
+            int64_t waits[7];
+            for(int i=0;i<7;i++) {
+                TO_PHONE();
+                assert(s_held_count==1 && !muse_voice_note_kept_s() && !strcmp(caption,"Saved, will try again"));
+                int64_t from=clock_us;
+                while(!held_for_phone()) clock_us+=100000;
+                waits[i]=(clock_us-from+500000)/1000000;
+            }
+            assert(waits[0]==5 && waits[1]==10 && waits[2]==20 && waits[3]==40 && waits[4]==80 && waits[6]==80);
+            phone_takes=0; delivery=MG_DELIVERY_WHOLE; mg_frames=0;
+            TO_PHONE(); assert(!s_held_count && mg_frames==(int)len && !s_phone_refusals);
+        }
+        if(scenario==901) {
+            /* No telling: the link stuck, its end never gone, or the phone leaving right after it. Never sent again. */
+            for(int i=0;i<3;i++) {
+                NOTE(); hold_rec(false); mg_begins=0; client_ready=true;
+                link_stuck=i==0; delivery=i==2 ? MG_DELIVERY_WHOLE : MG_DELIVERY_PENDING;
+                phone_leaves_us=i==2 ? clock_us+4*1000000LL : 0;
+                int64_t from=clock_us; TO_PHONE();
+                assert(clock_us-from<=11*1000000LL && mg_begins==1);
+                assert(!s_held_count && !held_due() && muse_voice_note_kept_s()==5 && !strcmp(caption,KEPT_FOR_YOU));
+            }
+            /* One is kept, for so long; or until it's deleted, the owner changes or a new note needs the room. */
+            clock_us+=HELD_KEEP_US-1000000; assert(!held_due() && muse_voice_note_kept_s());
+            clock_us+=1000000; assert(!held_due() && !muse_voice_note_kept_s() && !s_kept.pcm);
+#define KEEP() do { NOTE(); hold_rec(false); keep_oldest(); drop_oldest(); } while(0)
+            KEEP(); muse_voice_note_kept_delete(); assert(!held_due() && !muse_voice_note_kept_s());
+            KEEP(); muse_voice_notes_forget(); assert(!held_due() && !muse_voice_note_kept_s());
+            s_rec_owner=atomic_load(&s_notes_owner);
+            KEEP();
+            for(int i=0;i<2;i++) {   /* two of 15 s are all the memory there is */
+                NOTE(); s_rec_n=15*MUSE_AUDIO_RATE; hold_rec(false);
+                assert(!!muse_voice_note_kept_s()==(i==0) && s_held_count==i+1);
+            }
+        }
+        if(scenario==902) {
+            /* The app answers: over at once, and its thinking is still there to show. */
+            NOTE(); hold_rec(false);
+            phone_leaves_us=clock_us+60*1000000LL;
+            int64_t from=clock_us; TO_PHONE();
+            assert(!s_held_count && !muse_voice_note_kept_s() && clock_us-from>=PHONE_ANSWER_US);
         }
         if(scenario==394) {
             /* Failed over Wi-Fi: to the phone only if Muse can't have it. */

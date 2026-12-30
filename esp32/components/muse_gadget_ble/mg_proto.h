@@ -1,5 +1,6 @@
 /*
  * Copyright (c) Meta Platforms, Inc. and affiliates.
+ * Modified for muse-gadget-waveshare-175c by teaguexiao; see .github/CHANGES.md.
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -29,6 +30,7 @@
 #include "mg_press_src.h"
 #include "mgcommands.h"
 #include "mg_queue.h"
+#include "mg_route.h"
 #include "mg_session.h"
 #include "mg_token_proof.h"
 #include "mg_video.h"
@@ -414,6 +416,7 @@ typedef struct {
     bool one;                     /* ...one frame per notification (audio_opus), with fb */
     uint8_t len;
     bool end;                     /* stop_mic: the end of an utterance */
+    uint8_t turn_no;              /* the capture it's part of (mg_capq_t.turn_no) */
     bool passed;                  /* dropped audio went past it: its fb already applies */
     bool held;                    /* a held turn's (mg_proto_turn_hold): waits until it's released or dropped */
     uint8_t msg[MG_CAPQ_CTL_BYTES];
@@ -436,6 +439,11 @@ typedef struct {
     uint32_t end_wait_ms, end_sent_bytes, end_dropped, end_held_max;
     uint16_t end_fb, end_frame_us;
     uint32_t ctl_lost;            /* a control message that found the queue full (never expected) */
+    /* The latest capture's own delivery (mg_proto_capture_delivery). */
+    uint8_t turn_no;              /* its number */
+    bool turn_over, turn_ended;   /* nothing more of it goes; its stop_mic went */
+    uint32_t turn_at;             /* wseq at its start */
+    uint32_t turn_sent, turn_lost; /* its audio bytes the link took; its frames that never will go */
     /* Levels (mg_capture_level_t): the next end's (mg_proto_capture_level),
      * the ends queued in order, and the last end sent's. */
     mg_capture_level_t next_level, end_level;
@@ -1172,6 +1180,8 @@ bool mg_proto_capture_pump(mg_proto_t *p);
 bool mg_proto_capture_pending(const mg_proto_t *p);
 /* Audio held now, in bytes. */
 uint32_t mg_proto_capture_held(const mg_proto_t *p);
+/* What became of the latest capture (mg_proto_live_begin_fmt). */
+mg_delivery_t mg_proto_capture_delivery(const mg_proto_t *p);
 /* The level of the capture whose end (stop_mic) is queued next: call it
  * before mg_proto_live_end(). Its summary carries it once that end has gone. */
 void mg_proto_capture_level(mg_proto_t *p, const mg_capture_level_t *lv);

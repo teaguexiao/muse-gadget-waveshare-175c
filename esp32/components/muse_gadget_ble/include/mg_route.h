@@ -45,6 +45,14 @@ typedef enum {
     MG_ROUTE_HELD,
 } mg_route_t;
 
+/* How much of a capture the phone was given. */
+typedef enum {
+    MG_DELIVERY_PENDING,   /* some of it is still to go */
+    MG_DELIVERY_NONE,      /* it's over and none of its audio went: it can go again */
+    MG_DELIVERY_PART,      /* part of it went, or its end didn't */
+    MG_DELIVERY_WHOLE,     /* the link took all of it, its end too */
+} mg_delivery_t;
+
 typedef struct {
     bool client_connected;   /* an mg client is connected at all */
     bool client_ready;       /* ...and subscribed to Control and Data */

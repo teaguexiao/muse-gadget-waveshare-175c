@@ -1313,7 +1313,7 @@ int main(void)
                 self.run_case('voice', scenario, ble=1)
 
     def test_a_note_wifi_cannot_deliver_goes_to_the_phone_once(self):
-        for scenario in range(390, 397):
+        for scenario in (*range(390, 397), 900, 901, 902):   # 900 on: none, some or all of it went
             with self.subTest(scenario=scenario):
                 self.run_case('voice', scenario, board=4, realtime=0, ble=1)
 

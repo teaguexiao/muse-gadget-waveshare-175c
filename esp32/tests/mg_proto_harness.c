@@ -669,7 +669,9 @@ static void test_plain(void)
     uint8_t frames[60] = { 0x9c };   /* one SBC frame (60 B at the default bitpool) */
     CHECK(mg_proto_send_data(&p, frames, 60));
     CHECK(mg_proto_gesture(&p, mg_gesture_button_up));
+    CHECK(mg_proto_capture_delivery(&p) == MG_DELIVERY_PENDING);
     mg_proto_live_end(&p, true);
+    CHECK(mg_proto_capture_delivery(&p) == MG_DELIVERY_WHOLE);
     CHECK(note_is(0, MG_CH_CONTROL, "0b 00"));
     CHECK(notes[1].ch == MG_CH_CONTROL && notes[1].d[0] == 0x08 && notes[1].d[1] == mg_data_type_audio_sbc);
     CHECK(notes[2].ch == MG_CH_DATA && notes[2].len == 60);
@@ -831,6 +833,49 @@ static void test_plain(void)
 
 
 /* ---- assistant_state, and a board without a vibration motor ---- */
+
+/* Whether a turn went whole, in part or not at all (a saved note goes again only if none of it did). */
+static void test_capture_delivery(void)
+{
+    uint8_t f[60] = { 0x9c };
+    for (int c = 0; c < 6; c++) {
+        static mg_proto_t p;
+        mg_proto_config_t cfg = { 0 };
+        mg_proto_ops_t ops = base_ops();
+        mg_proto_init(&p, &cfg, &ops, NULL);
+        mg_proto_connect(&p);
+        mg_proto_set_mtu(&p, 100);
+        mg_proto_subscribe(&p, MG_CH_CONTROL, true);
+        mg_proto_subscribe(&p, MG_CH_DATA, true);
+        notify_fails = c == 0 || c == 5;
+        CHECK(mg_proto_live_begin(&p, mg_data_type_audio_sbc));
+        CHECK(mg_proto_send_data(&p, f, 60));
+        if (c == 1 || c == 2 || c == 4) {
+            notify_fails = true;   /* the link takes no more */
+            CHECK(mg_proto_send_data(&p, f, 60) && mg_proto_capture_held(&p));
+        }
+        if (c == 4) {
+            for (int i = 0; i < 100000 && !p.capq.turn_lost; i++) {
+                CHECK(mg_proto_send_data(&p, f, 60));   /* more than it can hold */
+            }
+        }
+        if (c != 1) {
+            mg_proto_live_end(&p, true);
+        }
+        CHECK((mg_proto_capture_delivery(&p) == MG_DELIVERY_PENDING) == (c != 3));
+        if (c == 4 || c == 5) {
+            notify_fails = false;
+            for (int i = 0; i < 100000 && mg_proto_capture_pump(&p); i++) {
+            }
+            CHECK(mg_proto_capture_delivery(&p) == (c == 4 ? MG_DELIVERY_PART : MG_DELIVERY_WHOLE));
+        }
+        mg_proto_disconnect(&p);
+        static const mg_delivery_t want[] = { MG_DELIVERY_NONE, MG_DELIVERY_PART, MG_DELIVERY_PART,
+                                              MG_DELIVERY_WHOLE, MG_DELIVERY_PART, MG_DELIVERY_WHOLE };
+        CHECK(mg_proto_capture_delivery(&p) == want[c]);
+        notify_fails = false;
+    }
+}
 
 static void test_assistant(void)
 {
@@ -10026,6 +10071,7 @@ int main(int argc, char **argv)
     test_queue();
     test_queue_wipe();
     test_plain();
+    test_capture_delivery();
     test_stream();
     test_flush_burst();
     test_assistant();

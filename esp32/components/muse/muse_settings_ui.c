@@ -1,5 +1,6 @@
 /*
  * Copyright (c) Meta Platforms, Inc. and affiliates.
+ * Modified for muse-gadget-waveshare-175c by teaguexiao; see .github/CHANGES.md.
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -309,6 +310,9 @@ static lv_obj_t *s_home_talk, *s_home_about, *s_home_power, *s_home_dev, *s_home
 static lv_obj_t *s_home_restart;
 static lv_obj_t *s_home_face;   /* Watch face */
 static int64_t s_power_armed_us, s_restart_armed_us;
+#if MUSE_VOICE_NOTE_KEPT
+static lv_obj_t *s_unsent, *s_home_unsent;   /* a voice note the phone may have (muse_voice_note_kept_s()) */
+#endif
 #if CONFIG_MUSE_VIDEO
 static lv_obj_t *s_home_camera;
 #endif
@@ -1024,6 +1028,9 @@ static void drop(lv_obj_t *p)
     lv_obj_t **const pages[] = { &s_wifi, &s_muse, &s_ble, &s_sound, &s_sleep, &s_battery, &s_power, &s_text,
                                  &s_talk, &s_chatp, &s_aboutp, &s_dev, &s_tests, &s_vib, &s_passp, &s_pass_lockp,
                                  &s_facep, &s_proxy,
+#if MUSE_VOICE_NOTE_KEPT
+                                 &s_unsent,
+#endif
 #if CONFIG_MUSE_WIFI_PORTAL
                                  &s_portal,
 #endif
@@ -1057,6 +1064,9 @@ static void drop_all_but(lv_obj_t *keep)
     lv_obj_t **const pages[] = { &s_wifi, &s_muse, &s_ble, &s_sound, &s_sleep, &s_battery, &s_power, &s_text,
                                  &s_talk, &s_chatp, &s_aboutp, &s_dev, &s_tests, &s_vib, &s_passp, &s_pass_lockp,
                                  &s_facep, &s_proxy,
+#if MUSE_VOICE_NOTE_KEPT
+                                 &s_unsent,
+#endif
 #if CONFIG_MUSE_WIFI_PORTAL
                                  &s_portal,
 #endif
@@ -2110,6 +2120,40 @@ static void build_ble_page(lv_obj_t *tile)
     button(list, "Forget paired phones", COLOR_DANGER, on_ble_forget, NULL);
     note(list, "When on, Muse is visible to phones nearby. Set up Wi-Fi and your Muse account in the Muse app, or open tools/muse/ble_setup.html in Chrome, connect, and enter the code Muse shows to pair. Once set up, it takes Wi-Fi and account changes for 10 min after you turn it on.");
 }
+
+#if MUSE_VOICE_NOTE_KEPT
+static void unsent_done(void)
+{
+    show(s_home);
+    lv_obj_add_flag(s_home_unsent, LV_OBJ_FLAG_HIDDEN);
+}
+
+static void on_unsent_send(lv_event_t *e)
+{
+    (void)e;
+    muse_voice_note_kept_send();
+    unsent_done();
+}
+
+static void on_unsent_delete(lv_event_t *e)
+{
+    (void)e;
+    muse_voice_note_kept_delete();
+    unsent_done();
+}
+
+static void build_unsent_page(lv_obj_t *tile)
+{
+    lv_obj_t *list;
+    s_unsent = page(tile, "Unsent note", true, &list);
+    char buf[128];
+    snprintf(buf, sizeof(buf), T("A %d s note may not have reached Muse. Check the Muse app first: it may be there already."),
+             muse_voice_note_kept_s());
+    note(list, buf);
+    button(list, "Send again", COLOR_ACCENT, on_unsent_send, NULL);
+    button(list, "Delete", COLOR_DANGER, on_unsent_delete, NULL);
+}
+#endif
 
 static void tick_ble(void)
 {
@@ -4103,6 +4147,9 @@ static void on_about_fw(lv_event_t *e)
 static const page_t WIFI = { &s_wifi, build_wifi_page, NULL };
 static const page_t MUSE = { &s_muse, build_muse_page, NULL };
 static const page_t BLE = { &s_ble, build_ble_page, NULL };
+#if MUSE_VOICE_NOTE_KEPT
+static const page_t UNSENT = { &s_unsent, build_unsent_page, NULL };
+#endif
 static const page_t SOUND = { &s_sound, build_sound_page, NULL };
 static const page_t SLEEP = { &s_sleep, build_sleep_page, NULL };
 static const page_t FACE = { &s_facep, build_face_page, NULL };
@@ -4171,6 +4218,10 @@ static void build_home(lv_obj_t *tile)
     if (muse_call_supported()) {
         icon_row(list, MUSE_ICON_CALL, "Live call", &s_home_call, on_call, NULL);
     }
+#endif
+#if MUSE_VOICE_NOTE_KEPT
+    s_home_unsent = icon_row(list, MUSE_ICON_MIC, "Unsent note", NULL, on_nav, (void *)&UNSENT);
+    lv_obj_set_flag(s_home_unsent, LV_OBJ_FLAG_HIDDEN, !muse_voice_note_kept_s());
 #endif
     s_home_sound = NULL;
     if (!screen_only()) {
@@ -4242,6 +4293,9 @@ static void tick_home(void)
     set_text(s_home_avatar, AVATAR_SOURCE_NAMES[avatar_source_choice()]);
 #endif
     sync_dev_row();
+#if MUSE_VOICE_NOTE_KEPT
+    lv_obj_set_flag(s_home_unsent, LV_OBJ_FLAG_HIDDEN, !muse_voice_note_kept_s());
+#endif
     muse_wifi_status_t w;
     muse_wifi_status(&w);
     static const char *const WIFI_VALUES[] = { "Off", "Not set", "Joining", "", "Failed", "Not nearby" };

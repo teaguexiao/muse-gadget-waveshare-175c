@@ -329,6 +329,7 @@ _Static_assert(PRE_CHUNKS * MUSE_AUDIO_CHUNK * 1000 / MUSE_AUDIO_RATE >= HOLD_MS
 #define HELD_MAX 4
 #endif
 #define MAY_HAVE_IT "MAY HAVE SENT - SEE MUSE APP"
+#define KEPT_FOR_YOU "MAY HAVE SENT - SEE SETTINGS"
 #define HELD_TRIES 8                            /* then a saved note is dropped */
 #define HELD_POLL_MS 5000                       /* resting with notes saved: check for Wi-Fi this often */
 #define HELD_KEEP_US (30LL * 60 * 1000000)      /* muse_voice_notes_waiting() */
@@ -1438,7 +1439,11 @@ bool muse_voice_via_phone(void)
 #if HOLD_NOTES
 #if CONFIG_MUSE_GADGET_BLE_AUDIO
 #define PHONE_RETRY_US (5LL * 1000 * 1000)
+#define PHONE_RETRY_DOUBLINGS 4          /* up to 80 s apart */
+#define PHONE_STALL_US (5LL * 1000 * 1000)   /* the link takes none of a saved note this long: the phone's gone */
+#define PHONE_ANSWER_US (3LL * 1000 * 1000)
 static int64_t s_phone_not_before_us;   /* the phone refused a saved note: not again before then */
+static int s_phone_refusals;             /* in a row */
 
 static bool phone_next(void)
 {
@@ -1951,6 +1956,32 @@ static void drop_rec(void)
 }
 
 #if HOLD_NOTES
+#if CONFIG_MUSE_GADGET_BLE_AUDIO
+/* The note the phone may have (muse_voice_note_kept_s()). The voice task's, but for these two. */
+static held_note_t s_kept;
+static atomic_int s_kept_s;
+static atomic_int s_kept_ask;
+enum { KEPT_SEND = 1, KEPT_DELETE };
+
+static void drop_kept(void)
+{
+    free(s_kept.pcm);
+    memset(&s_kept, 0, sizeof(s_kept));
+    atomic_store(&s_kept_s, 0);
+    atomic_store(&s_kept_ask, 0);
+}
+
+/* The oldest saved note, out of the ones that go by themselves. */
+static void keep_oldest(void)
+{
+    drop_kept();
+    s_kept = s_held[0];
+    s_kept.at_us = esp_timer_get_time();
+    s_held[0].pcm = NULL;
+    atomic_store(&s_kept_s, (int)((s_kept.frames + MUSE_AUDIO_RATE - 1) / MUSE_AUDIO_RATE));
+}
+#endif
+
 /* True if a press is queued, left there for the loop, or a call is asked for (kept for it); releases ahead of it are
  * dropped. */
 static bool press_waiting(void)
@@ -1994,6 +2025,9 @@ static void drop_oldest(void)
         s_next_send_us = 0;
         s_send_backoff_us = RETRY_MIN_US;
         s_waiting = false;   /* nothing left to keep Wi-Fi up for (muse_voice_notes_waiting) */
+#if CONFIG_MUSE_GADGET_BLE_AUDIO
+        s_phone_refusals = 0;
+#endif
     }
 }
 
@@ -2005,6 +2039,17 @@ static bool make_room(size_t frames)
     for (int i = 0; i < s_held_count; i++) {
         sizes[i] = s_held[i].frames * sizeof(int16_t);
     }
+#if CONFIG_MUSE_GADGET_BLE_AUDIO
+    /* The kept note shares their memory, and goes before any that can still be sent. */
+    size_t all = s_kept.frames * sizeof(int16_t) + frames * sizeof(int16_t);
+    for (int i = 0; i < s_held_count; i++) {
+        all += sizes[i];
+    }
+    if (s_kept.pcm && all > HELD_BYTES) {
+        ESP_LOGW(TAG, "dropped the note the phone may have, for a new one");
+        drop_kept();
+    }
+#endif
     int drop = muse_resend_make_room(sizes, s_held_count, HELD_MAX, HELD_BYTES, frames * sizeof(int16_t));
     if (drop < 0) {
         ESP_LOGW(TAG, "a %.1fs note is more than the %u KB kept to send again", (double)frames / MUSE_AUDIO_RATE,
@@ -2280,10 +2325,49 @@ static void drop_earlier_owners(void)
         drop_oldest();
         dropped++;
     }
+#if CONFIG_MUSE_GADGET_BLE_AUDIO
+    if (s_kept.pcm && s_kept.owner != owner) {
+        drop_kept();
+        dropped++;
+    }
+#endif
     if (dropped) {
         ESP_LOGW(TAG, "dropped %d saved note%s: the gadget changed hands", dropped, dropped == 1 ? "" : "s");
     }
 }
+
+#if CONFIG_MUSE_GADGET_BLE_AUDIO
+/* What the person said to do with the kept note, or its time is up. */
+static void settle_kept(void)
+{
+    int ask = atomic_exchange(&s_kept_ask, 0);
+    if (!s_kept.pcm) {
+        return;
+    }
+    if (ask == KEPT_SEND) {
+        held_note_t note = s_kept;
+        s_kept.pcm = NULL;   /* its memory is the saved note's now */
+        drop_kept();
+#if CONFIG_MUSE_RESEND_NOTES
+        bool room = make_room(note.frames);
+#else
+        bool room = s_held_count < HELD_MAX;
+#endif
+        if (!room) {
+            s_kept = note;
+            atomic_store(&s_kept_s, (int)((note.frames + MUSE_AUDIO_RATE - 1) / MUSE_AUDIO_RATE));
+            return;
+        }
+        note.tries = 0;
+        s_held[s_held_count++] = note;
+        s_phone_not_before_us = 0;
+        s_next_send_us = 0;
+    } else if (ask == KEPT_DELETE || esp_timer_get_time() - s_kept.at_us >= HELD_KEEP_US) {
+        ESP_LOGI(TAG, "the note the phone may have: %s", ask == KEPT_DELETE ? "deleted" : "kept long enough");
+        drop_kept();
+    }
+}
+#endif
 
 /*
  * Whether to send a saved note now: Muse within reach and the backoff over.
@@ -2294,6 +2378,7 @@ static bool held_due(void)
     static bool was_ready = true;
     drop_earlier_owners();
 #if CONFIG_MUSE_GADGET_BLE_AUDIO
+    settle_kept();
     if (held_for_phone()) {
         return true;
     }
@@ -3192,9 +3277,31 @@ static void mg_turn(mg_route_t route, bool from_client, bool barge_in, bool wake
 }
 
 #if HOLD_NOTES
+static void phone_refused(void)
+{
+    s_phone_not_before_us = esp_timer_get_time() + (PHONE_RETRY_US << s_phone_refusals);
+    s_phone_refusals += s_phone_refusals < PHONE_RETRY_DOUBLINGS;
+    go_idle("Saved, will try again");
+}
+
+/* Waits for the link to take what waits, while it takes any. */
+static bool phone_room(void)
+{
+    int64_t give_up = esp_timer_get_time() + PHONE_STALL_US;
+    while (!mg_voice_room()) {
+        if (esp_timer_get_time() >= give_up || mg_voice_delivery() != MG_DELIVERY_PENDING) {
+            return false;
+        }
+        vTaskDelay(pdMS_TO_TICKS(10));
+    }
+    return true;
+}
+
 /*
- * The oldest saved note, whole, to the phone's Muse app as a talk turn of its own; the reply comes from there. Once
- * any of it has gone it counts as sent: cut short (the phone left), the app may have it, so it isn't sent again.
+ * The oldest saved note, whole, to the phone's Muse app as a talk turn of its own; the reply comes from there. If none
+ * of its audio went, it stays and goes again later. If only some did, or its end didn't, the app may have it: it's kept
+ * for the person to decide (s_kept). It's dropped once the link took it whole and the app says it's thinking, or the
+ * phone is still there PHONE_ANSWER_US later (an older app says nothing).
  */
 static void send_held_to_phone(void)
 {
@@ -3211,30 +3318,52 @@ static void send_held_to_phone(void)
     gesture_down();
     if (!mg_voice_begin(MG_ROUTE_BLE, false)) {
         gesture_up();
-        s_phone_not_before_us = esp_timer_get_time() + PHONE_RETRY_US;
-        go_idle("Saved, will try again");
+        phone_refused();
         return;
     }
     size_t at = 0;
     while (at < h->frames) {
         size_t n = h->frames - at < MUSE_AUDIO_CHUNK ? h->frames - at : MUSE_AUDIO_CHUNK;
-        if (!mg_voice_audio(h->pcm + at, n)) {
+        if (!phone_room() || !mg_voice_audio(h->pcm + at, n)) {
             break;
         }
         at += n;
         vTaskDelay(pdMS_TO_TICKS(10));   /* twice as fast as it was said: what the link and the app keep up with */
     }
     bool whole = at >= h->frames;
+    s_face_pending = -1;
     gesture_up();
-    mg_voice_end(true);
-    drop_oldest();
-    if (!whole) {
-        ESP_LOGW(TAG, "the phone took only %.1fs of it; not sending it again", (double)at / MUSE_AUDIO_RATE);
-        go_idle(MAY_HAVE_IT);
+    mg_voice_end(whole);
+    mg_delivery_t went;
+    int64_t give_up = esp_timer_get_time() + PHONE_STALL_US;
+    while ((went = mg_voice_delivery()) == MG_DELIVERY_PENDING && esp_timer_get_time() < give_up) {
+        vTaskDelay(pdMS_TO_TICKS(10));
+    }
+    if (went == MG_DELIVERY_NONE) {
+        ESP_LOGW(TAG, "none of it went; it stays saved");
+        phone_refused();
         return;
     }
-    s_face_pending = -1;
-    face_show(FACE_THINKING);
+    s_phone_refusals = 0;
+    if (whole && went == MG_DELIVERY_WHOLE) {
+        face_show(FACE_THINKING);
+        give_up = esp_timer_get_time() + PHONE_ANSWER_US;
+        while (mg_voice_client_linked() && !phone_turn_coming() && !press_waiting() && esp_timer_get_time() < give_up) {
+            vTaskDelay(pdMS_TO_TICKS(10));
+        }
+        if (!mg_voice_client_linked() && !phone_turn_coming()) {
+            went = MG_DELIVERY_PART;   /* it left with the end of it maybe still in the air */
+        }
+    }
+    if (!whole || went != MG_DELIVERY_WHOLE) {
+        ESP_LOGW(TAG, "the phone may have only part of it (%.1fs of %.1fs); kept, not sent again by itself",
+                 (double)at / MUSE_AUDIO_RATE, (double)h->frames / MUSE_AUDIO_RATE);
+        keep_oldest();
+        drop_oldest();
+        go_idle(KEPT_FOR_YOU);
+        return;
+    }
+    drop_oldest();
 }
 #endif
 #endif
@@ -4445,6 +4574,25 @@ int muse_voice_notes_saved(void)
 {
     return __atomic_load_n(&s_held_count, __ATOMIC_RELAXED);
 }
+
+#if MUSE_VOICE_NOTE_KEPT
+int muse_voice_note_kept_s(void)
+{
+    return atomic_load(&s_kept_s);
+}
+
+void muse_voice_note_kept_send(void)
+{
+    atomic_store(&s_kept_ask, KEPT_SEND);
+    muse_state_nudge();   /* a resting voice task sees to it now (settle_kept) */
+}
+
+void muse_voice_note_kept_delete(void)
+{
+    atomic_store(&s_kept_ask, KEPT_DELETE);
+    muse_state_nudge();
+}
+#endif
 
 void muse_voice_notes_forget(void)
 {

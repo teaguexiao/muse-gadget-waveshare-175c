@@ -191,6 +191,16 @@ bool muse_voice_notes_waiting(void);
 /* How many voice notes are saved to send later (PSRAM only: a restart drops them). Any task. */
 int muse_voice_notes_saved(void);
 
+/*
+ * A saved note that went to the phone in part, or whose end may not have arrived: Muse may have it, so it's never sent
+ * again by itself. The last such one is kept (PSRAM only) for the person to send again or delete, in Settings, for
+ * 30 minutes at most, and gives way to new notes when room is short. Any task.
+ */
+#define MUSE_VOICE_NOTE_KEPT (CONFIG_MUSE_GADGET_BLE_AUDIO && CONFIG_MUSE_VOICE_SESSION)
+int muse_voice_note_kept_s(void);        /* its length in seconds, at least 1; 0: none */
+void muse_voice_note_kept_send(void);    /* as a new saved note, on whatever reaches Muse */
+void muse_voice_note_kept_delete(void);
+
 /* The gadget changed hands (a Link setup's owner change): every note recorded so far, one being recorded included, was
  * the last owner's, and none of them goes, nor does a sound.play clip queued or playing. Any task: it wakes the voice
  * task, which drops them at once. Notes recorded after it stay. */

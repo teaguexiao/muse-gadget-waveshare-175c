@@ -118,6 +118,11 @@ bool mg_ble_haptic_talk_cue(uint16_t ms);
 /* Closes it: a live one always ends with [stop_mic]. keep: the utterance
  * counts (a queued clip is stored, a short tap's isn't). */
 void mg_voice_end(bool keep);
+/* What became of the last utterance on BLE. PENDING until its end has gone or can't. */
+mg_delivery_t mg_voice_delivery(void);
+/* The outbox has room for more of a recording, sent faster than it was said: half of it is free. Past that
+ * its oldest audio would be dropped. */
+bool mg_voice_room(void);
 
 /* The client asked for capture with start_mic and still wants it. */
 bool mg_voice_capture_requested(void);
