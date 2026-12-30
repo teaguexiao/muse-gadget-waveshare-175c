@@ -1,0 +1,82 @@
+# Copyright 2026 teaguexiao
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+# This project's one configuration (.github/175c/build.sh) and the host tests
+# of what it changes. No secrets: the image holds no SDK token and isn't kept.
+name: 1.75C
+
+on:
+  workflow_dispatch:
+  pull_request:
+    branches: [waveshare-175c]
+  push:
+    branches: [waveshare-175c]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  firmware:
+    name: Build and host tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    # espressif/idf:v6.0.3, the image upstream's esp32.yml runs its host tests in.
+    container: espressif/idf@sha256:54278f2c01e6e759502e2f04c9103589c17528923426f4d63193490c7a08f555
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+
+      - name: Build
+        run: |
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          . "$IDF_PATH/export.sh" > /dev/null
+          .github/175c/build.sh
+
+      - name: Host tests
+        run: |
+          apt-get update -qq
+          apt-get install -y -qq --no-install-recommends libmbedtls-dev pkg-config libssl-dev openssl procps
+          . "$IDF_PATH/export.sh" > /dev/null
+          .github/175c/test.sh
+
+      - name: Names that look like tokens
+        run: python3 tools/check_token_prefixes.py .
+
+      # Apache-2.0, 4(b). It fetches the upstream commit to compare with.
+      - name: Changed upstream files say so
+        run: python3 .github/175c/check_notices.py
+
+  captions:
+    name: Captions and Muse's place (simulator)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+
+      - name: Build and test
+        run: |
+          cmake -S esp32/simulator -B build/simulator -G Ninja -DCMAKE_BUILD_TYPE=Debug
+          cmake --build build/simulator --parallel --target \
+            muse_chinese_captions_16_test muse_chinese_captions_24_test muse_place_none_test muse_place_24_test
+          ctest --test-dir build/simulator --output-on-failure -R '^muse_(chinese_captions|place)_'

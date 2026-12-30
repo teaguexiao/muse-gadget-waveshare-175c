@@ -1,0 +1,250 @@
+# Changes from upstream
+
+Based on [meta/muse-gadget-sdk](https://github.com/meta/muse-gadget-sdk) at `78ae4c3d`.
+
+As section 4 of the Apache License 2.0 requires, every upstream file that was changed says
+"Modified for muse-gadget-waveshare-175c" at the top and is listed below. The one exception is a third party's license
+file, `LICENSE-noto-cjk.txt`: only the list of files it covers, at its start, gained the new font's name. The text of
+the OFL and the copyright notice are untouched, so it doesn't carry our notice. New files are listed separately; those
+adapted from files already in this repository say "Adapted from" at the top. `LICENSE` and all existing copyright
+notices are unchanged.
+
+`.github/175c/check_notices.py` checks that no notice or list entry is missing, and CI runs it every time.
+
+A file can appear under more than one topic.
+
+## 1. Gateway and DNS per network, and network diagnostics
+
+Every time the gadget gets or renews its address, the chosen gateway and DNS server are put back in place. The setting has a store of its own, `net_prefs`, apart from the pairing and the list of Wi-Fi networks, and only a clear command removes it. If the gateway is down the gadget says so but doesn't fall back to the one from DHCP. `>wifi_routes` lists every setting and `>wifi_routes=clear` clears them all. Also adds `>net.check` and `>net.renew`, and looks a name up again after a failed connection to Muse (certificate checks are unchanged).
+
+<details><summary>Changed files (23)</summary>
+
+- `esp32/README.md`
+- `esp32/components/muse/muse_chat_session.cpp`
+- `esp32/components/muse/muse_owner_keys.h`
+- `esp32/components/network_proxy/CMakeLists.txt`
+- `esp32/components/network_proxy/include/network_proxy_tls.h`
+- `esp32/main/CMakeLists.txt`
+- `esp32/main/Kconfig.projbuild`
+- `esp32/main/app.c`
+- `esp32/main/muse_glue.c`
+- `esp32/main/muse_glue.h`
+- `esp32/main/noise_control.cpp`
+- `esp32/main/sdk_token_console.c`
+- `esp32/main/sdk_token_console.h`
+- `esp32/main/vm_api.c`
+- `esp32/main/wifi_mgr.c`
+- `esp32/tests/link_fakes/network_proxy_tls.h`
+- `esp32/tests/link_vm_api_harness.c`
+- `esp32/tests/owner_data_harness.c`
+- `esp32/tests/portal_keeper_fixture.c`
+- `esp32/tests/test_muse_wifi_keeper.py`
+- `esp32/tests/test_restart_stack.py`
+- `esp32/tests/test_wifi_join_auth.py`
+- `esp32/tests/wifi_mgr_join_harness.c`
+
+</details>
+
+<details><summary>New files (12)</summary>
+
+- `esp32/components/network_proxy/network_proxy_dns.c`
+- `esp32/main/net_check.c`
+- `esp32/main/net_check.h`
+- `esp32/main/net_prefs.c`
+- `esp32/main/net_prefs.h`
+- `esp32/main/ping_once.c`
+- `esp32/main/ping_once.h`
+- `esp32/main/wifi_route.c`
+- `esp32/main/wifi_route.h`
+- `esp32/tests/test_net_prefs.py`
+- `esp32/tests/test_ping_once.py`
+- `esp32/tests/test_wifi_route.py`
+
+</details>
+
+## 2. Phone setup first, background retries give way
+
+Once the pairing prompt is up, token maintenance, lookups and reconnects don't start, and any that are running stop between two requests, never in the middle of one already sent. If setup is refused or fails, the screen says why and the phone's session ends, so you can try again at once. Actions on the gadget itself, such as the Wi-Fi switch, get the same priority.
+
+<details><summary>Changed files (22)</summary>
+
+- `esp32/README.md`
+- `esp32/components/muse/muse_chat_session.cpp`
+- `esp32/main/app.c`
+- `esp32/main/app.h`
+- `esp32/main/muse_glue.c`
+- `esp32/main/muse_glue.h`
+- `esp32/main/sdk_token_console.c`
+- `esp32/main/vm_api.c`
+- `esp32/main/vm_api.h`
+- `esp32/tests/link_token_refusal_harness.c`
+- `esp32/tests/link_vm_api_harness.c`
+- `esp32/tests/test_link_gadget_setup.py`
+- `esp32/tests/test_link_owner_change_session.py`
+- `esp32/tests/test_link_pairing_handshake.py`
+- `esp32/tests/test_link_setup_failure_servers.py`
+- `esp32/tests/test_link_token_refusal.py`
+- `esp32/tests/test_link_unpair_storage_contract.py`
+- `esp32/tests/test_muse_chat_device_auth.py`
+- `esp32/tests/test_muse_wifi_keeper.py`
+- `esp32/tests/test_setup_ota_round.py`
+- `esp32/tests/test_wifi_rejoin_shortcut.py`
+- `esp32/tests/test_wifi_trial.py`
+
+</details>
+
+<details><summary>New files (1)</summary>
+
+- `esp32/tests/test_wifi_switch.py`
+
+</details>
+
+## 3. Buffering for live calls
+
+`CONFIG_MUSE_REALTIME_VOICE_JITTER_MS`, for slow or unsteady connections. The public configuration has no live calls over Wi-Fi, so this has no effect there by default.
+
+<details><summary>Changed files (9)</summary>
+
+- `esp32/README.md`
+- `esp32/components/muse/Kconfig`
+- `esp32/components/muse/muse_chat_session.cpp`
+- `esp32/components/muse/muse_voice_call.cpp`
+- `esp32/main/app.c`
+- `esp32/main/sdk_token_console.c`
+- `esp32/tests/muse_voice_call_harness.cpp`
+- `esp32/tests/test_muse_voice_call.py`
+- `esp32/tests/voice_call_fakes/sdkconfig.h`
+
+</details>
+
+<details><summary>New files (1)</summary>
+
+- `esp32/devices/sdkconfig.muse-slow-link`
+
+</details>
+
+## 4. 24 px Simplified Chinese captions and Muse's position
+
+`CONFIG_MUSE_CJK_FONT_SC_24`, for the 1.75C only. Muse, the level meter and the English captions stay where they are without a Chinese font.
+
+<details><summary>Changed files (12)</summary>
+
+- `esp32/README.md`
+- `esp32/components/muse/CMakeLists.txt`
+- `esp32/components/muse/Kconfig`
+- `esp32/components/muse/fonts/LICENSE-noto-cjk.txt`
+- `esp32/components/muse/fonts/README.md`
+- `esp32/components/muse/muse_chat_session.cpp`
+- `esp32/components/muse/muse_ui.c`
+- `esp32/devices/README.md`
+- `esp32/main/app.c`
+- `esp32/main/sdk_token_console.c`
+- `esp32/simulator/CMakeLists.txt`
+- `esp32/tests/test_cjk_font_overlays.py`
+
+</details>
+
+<details><summary>New files (4)</summary>
+
+- `esp32/components/muse/fonts/muse_font_cjk_sc_24.c`
+- `esp32/devices/sdkconfig.muse-cjk-sc-24`
+- `esp32/simulator/tests/chinese_captions_harness.c`
+- `esp32/tools/muse/gen_cjk_sc_24_font.sh`
+
+</details>
+
+## 5. Bluetooth through the phone, and choosing the route
+
+`CONFIG_MUSE_GADGET_BLE_ROUTE_WIFI_FIRST` uses Wi-Fi while Muse is really connected over it, and the phone otherwise. `>talk_first=` changes the order. A recording that couldn't be sent over Wi-Fi goes through the phone only when it's certain that Muse didn't receive it, and only once. `CONFIG_MUSE_CLASSIC_FACE` keeps the official Wi-Fi build's main screen.
+
+<details><summary>Changed files (25)</summary>
+
+- `esp32/README.md`
+- `esp32/components/muse/Kconfig`
+- `esp32/components/muse/muse_chat.h`
+- `esp32/components/muse/muse_chat_link.c`
+- `esp32/components/muse/muse_chat_session.cpp`
+- `esp32/components/muse/muse_ui.c`
+- `esp32/components/muse/muse_voice.c`
+- `esp32/components/muse/muse_voice.h`
+- `esp32/components/muse_gadget_ble/Kconfig`
+- `esp32/components/muse_gadget_ble/include/mg_route.h`
+- `esp32/components/muse_gadget_ble/include/mg_voice.h`
+- `esp32/components/muse_gadget_ble/mg_route.c`
+- `esp32/components/muse_gadget_ble/mg_voice.c`
+- `esp32/main/app.c`
+- `esp32/main/sdk_token_console.c`
+- `esp32/main/voice.c`
+- `esp32/simulator/CMakeLists.txt`
+- `esp32/simulator/src/sim_stubs.c`
+- `esp32/tests/mg_proto_harness.c`
+- `esp32/tests/muse_ptt_voice_harness.c`
+- `esp32/tests/test_muse_chat_liveness.py`
+- `esp32/tests/test_muse_dictation.py`
+- `esp32/tests/test_muse_ptt_ui.py`
+- `esp32/tests/test_muse_voice_note.py`
+- `esp32/tests/voice_pe_call_harness.c`
+
+</details>
+
+<details><summary>New files (1)</summary>
+
+- `esp32/simulator/tests/muse_place_harness.c`
+
+</details>
+
+## 6. Muse's own voice over Wi-Fi
+
+`CONFIG_MUSE_NATIVE_TTS`, off by default and on in the public 1.75C configuration. It makes the same request as `stream_tts()` in the official Linux SDK, with code adapted from [bowwow-muse-ai-stick](https://github.com/bowwowxx/bowwow-muse-ai-stick) (commit 4d6f01c, Apache-2.0). If no speech is available, only the text is shown.
+
+<details><summary>Changed files (4)</summary>
+
+- `esp32/README.md`
+- `esp32/components/muse/Kconfig`
+- `esp32/components/muse/muse_chat_priv.h`
+- `esp32/components/muse/muse_chat_session.cpp`
+
+</details>
+
+<details><summary>New files (2)</summary>
+
+- `esp32/devices/sdkconfig.muse-native-tts`
+- `esp32/tests/test_muse_native_tts.py`
+
+</details>
+
+## 7. The combined 1.75C configuration, documentation and CI
+
+The configuration is in `.github/175c/build.sh`.
+
+<details><summary>New files (11)</summary>
+
+- `.github/175c/build.sh`
+- `.github/175c/check_notices.py`
+- `.github/175c/test.sh`
+- `.github/175c/upstream`
+- `.github/CHANGES.md`
+- `.github/README.md`
+- `.github/README.zh-CN.md`
+- `.github/SYNCING.md`
+- `.github/workflows/waveshare-175c.yml`
+- `esp32/devices/sdkconfig.muse-no-ota`
+- `esp32/devices/sdkconfig.muse-waveshare-s3-175c-ble-away`
+
+</details>
+
+## Left out
+
+A change that was only ever used locally and isn't suitable for publishing:
+
+- Keeping a pairing made by the official Wi-Fi-only firmware valid in the Bluetooth firmware. Official firmware removes
+  such an old pairing because it has no verification key. This project does the same; you pair once more.
+
+## Third-party content
+
+| Content | Source | License |
+|---|---|---|
+| `muse_font_cjk_sc_24.c` | Noto Sans SC Medium 2.004 from [Noto Sans CJK](https://github.com/notofonts/noto-cjk): a subset, converted to LVGL's format, with the line height set to 28 px | SIL OFL 1.1, see [LICENSE-noto-cjk.txt](../esp32/components/muse/fonts/LICENSE-noto-cjk.txt). Its copyright notice declares no Reserved Font Name |
+| The request for speech in `muse_chat_session.cpp` | [bowwow-muse-ai-stick](https://github.com/bowwowxx/bowwow-muse-ai-stick), commit 4d6f01c | Apache-2.0, the same as this repository's [LICENSE](../LICENSE). It has no NOTICE file |
+
+All other third-party content comes from upstream; see the [upstream README](../README.md#license).

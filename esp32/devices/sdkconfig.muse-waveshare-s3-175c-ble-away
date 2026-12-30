@@ -1,0 +1,33 @@
+# Copyright 2026 teaguexiao
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+
+# The 1.75C talking to Muse over Wi-Fi at home and through the phone's Muse
+# app over Bluetooth elsewhere. After sdkconfig.muse-waveshare-s3-175c-gadget.
+# Wi-Fi whenever it reaches Muse, though the phone is connected too.
+CONFIG_MUSE_GADGET_BLE_ROUTE_WIFI_FIRST=y
+# Muse and the captions where the Wi-Fi build has them, not the v1.0 home.
+CONFIG_MUSE_CLASSIC_FACE=y
+# CONFIG_MUSE_AVATAR_FACE is not set
+# No updates over Bluetooth either: the app would put a release over a build of
+# your own (sdkconfig.muse-no-ota is the Wi-Fi side).
+CONFIG_MUSE_GADGET_BLE_SMP=n
+# Opus is a third codec beside SBC and LC3: 80 KB of image, which PSRAM holds
+# too, and 32 KB of stacks.
+# CONFIG_MUSE_GADGET_BLE_OPUS is not set
+# A note Muse can't have received goes to the phone instead, or again later;
+# one it may have never goes twice.
+CONFIG_MUSE_RESEND_NOTES=y
+CONFIG_MUSE_RESEND_NOTES_MAX=4
+CONFIG_MUSE_RESEND_NOTES_KB=1024
