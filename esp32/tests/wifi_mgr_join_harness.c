@@ -1,5 +1,6 @@
 /*
  * Copyright (c) Meta Platforms, Inc. and affiliates.
+ * Modified for muse-gadget-waveshare-175c by teaguexiao; see .github/CHANGES.md.
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -33,6 +34,7 @@
 
 #include "wifi_mgr_fakes.h"
 #include "link_events.h"
+#include "net_prefs.h"
 #include "wifi_known.h"
 #include "wifi_mgr.h"
 
@@ -61,6 +63,15 @@ bool wifi_known_join_proxy(const char *ssid, wifi_known_auth_t auth, network_pro
     memset(out, 0, sizeof(*out));
     return false;
 }
+
+// Its gateway override (wifi_route.c, tests/test_wifi_route.py): what the join made current.
+static wifi_route_t s_saved_route, s_route;
+bool net_prefs_get_route(const char *ssid, wifi_route_t *out) {
+    *out = strcmp(ssid, "home") ? (wifi_route_t){0} : s_saved_route;
+    return true;
+}
+void wifi_route_set_current(const wifi_route_t *route) { s_route = *route; }
+void wifi_route_init(void *netif) { (void)netif; }
 
 // ---- FreeRTOS: one task, no waiting -----------------------------------------
 static TickType_t s_ticks;
@@ -745,6 +756,15 @@ int main(int argc, char **argv) {
         s_aps[lab].auth = WIFI_AUTH_WPA2_WPA3_PSK;
         CHECK(join_as("lab", "lab-pass", WIFI_KNOWN_AUTH_PSK) && on(lab) && !wifi_mgr_connected_wpa3_only());
         printf("PASS wpa3_only\n");
+    } else if (!strcmp(which, "route")) {
+        // Each join makes its own network's gateway override current, none for one without.
+        s_saved_route = (wifi_route_t){.gateway = 1, .dns = 2};
+        add_ap("home", 6, -50, WIFI_AUTH_WPA2_PSK, "home-pass");
+        add_ap("cafe", 1, -50, WIFI_AUTH_WPA2_PSK, "cafe-pass");
+        CHECK(join("home", "home-pass") && s_route.gateway == 1 && s_route.dns == 2);
+        CHECK(join("cafe", "cafe-pass") && !wifi_route_is_set(&s_route));
+        CHECK(join("home", "home-pass") && s_route.gateway == 1);
+        printf("PASS route\n");
     } else if (!strcmp(which, "dense")) {
         // More, stronger networks than a scan keeps: the saved one is kept
         // (and its AP cached for the join), without a probe naming it; the

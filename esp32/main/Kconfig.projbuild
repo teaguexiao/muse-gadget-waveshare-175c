@@ -1,4 +1,5 @@
 # Copyright (c) Meta Platforms, Inc. and affiliates.
+# Modified for muse-gadget-waveshare-175c by teaguexiao; see .github/CHANGES.md.
 #
 # Licensed under the Apache License, Version 2.0 (the "License");
 # you may not use this file except in compliance with the License.
@@ -82,8 +83,8 @@ menu "ESP32 Device SDK"
         bool "SDK token and Wi-Fi proxy provisioning over the console"
         default y
         help
-            Accept sdk_token= and wifi_proxy= setup commands over the serial
-            console. Boards without the Muse UI start UART/USB reader tasks;
+            Accept sdk_token=, wifi_proxy= and wifi_route= setup commands
+            over the serial console, and net.check and net.renew. Boards without the Muse UI start UART/USB reader tasks;
             Muse boards use their existing console. Disable this for products
             that do not use serial provisioning, avoiding those tasks and
             their driver buffers. Logging, saved Wi-Fi networks, proxy

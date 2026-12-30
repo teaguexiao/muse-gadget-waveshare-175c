@@ -1,5 +1,6 @@
 /*
  * Copyright (c) Meta Platforms, Inc. and affiliates.
+ * Modified for muse-gadget-waveshare-175c by teaguexiao; see .github/CHANGES.md.
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -577,7 +578,7 @@ static const struct {
 } k_unit[] = {
     {"phy", "cal_data"},   {"muse_boot", "safe_elf"}, {"mg_smp", "rb"},          {"link_time", "floor"},
     {"muse_spk", "dsp"},   {"epd154g", "turns"},      {WG1200_NS, "region"},     {"homehub", "sdk_token"},
-    {"homehub", "ota_verify"},
+    {"homehub", "ota_verify"}, {"net_prefs", "routes"}, {"net_prefs", "talk_first"},
 }, k_unknown[] = {
     {"a_new_board", "pref"},   /* a namespace added later */
     {MUSE_SETTINGS_NS, "theme_v9"}, {MUSE_SETTINGS_NS, "volume"}, {"mg", "settings"}, {"muse_battery", "run"},

@@ -1,5 +1,6 @@
 /*
  * Copyright (c) Meta Platforms, Inc. and affiliates.
+ * Modified for muse-gadget-waveshare-175c by teaguexiao; see .github/CHANGES.md.
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -24,6 +25,8 @@
 
 #include <stdio.h>
 #include <string.h>
+#include <sys/socket.h>
+#include <arpa/inet.h>
 
 #include "driver/uart.h"
 #include "esp_app_desc.h"
@@ -39,9 +42,12 @@
 #include "identity.h"
 #include "wifi_known.h"
 #include "wifi_mgr.h"
+#include "wifi_route.h"
+#include "net_check.h"
 #include "network_proxy_tls.h"
 #if CONFIG_MUSE_ENABLED
 #include "muse_link.h"
+#include "muse_glue.h"
 #endif
 #include "token_fp.h"
 #if CONFIG_HOMEHUB_VOICE_SPEAKER && !CONFIG_MUSE_ENABLED
@@ -64,6 +70,84 @@ static const char *TAG = "link.sdk_token";
 #define COMMAND "sdk_token="
 // SDK-token or per-network proxy JSON command, including the leading '>'.
 #define COMMAND_LINE_MAX 1024
+
+// One address of a route object: absent leaves DHCP's (0).
+static bool route_addr(const cJSON *object, const char *key, uint32_t *out) {
+    cJSON *text = cJSON_GetObjectItemCaseSensitive(object, key);
+    struct in_addr a;
+    *out = 0;
+    if (!text) return true;
+    if (!cJSON_IsString(text) || inet_pton(AF_INET, text->valuestring, &a) != 1) return false;
+    uint32_t first = ntohl(a.s_addr) >> 24;
+    *out = a.s_addr;
+    return first != 0 && first != 127 && first < 224;   // a host's address
+}
+
+// {"type":"off"}, or a "gateway", a "dns" or both.
+static bool route_parse(const cJSON *object, wifi_route_t *out) {
+    cJSON *type = cJSON_GetObjectItemCaseSensitive(object, "type");
+    memset(out, 0, sizeof(*out));
+    if (type) return cJSON_IsString(type) && !strcmp(type->valuestring, "off");
+    return route_addr(object, "gateway", &out->gateway) && route_addr(object, "dns", &out->dns)
+           && wifi_route_is_set(out);
+}
+
+static bool route_command(const char *line) {
+    const char *prefix = "wifi_route=";
+    if (strncmp(line, prefix, strlen(prefix))) return false;
+    cJSON *root = cJSON_Parse(line + strlen(prefix));
+    cJSON *ssid = cJSON_GetObjectItemCaseSensitive(root, "ssid");
+    cJSON *object = cJSON_GetObjectItemCaseSensitive(root, "route");
+    wifi_route_t route;
+    if (!cJSON_IsString(ssid) || !ssid->valuestring[0] || strlen(ssid->valuestring) > WIFI_KNOWN_SSID_MAX
+        || (object && !route_parse(object, &route))) {
+        printf("@wifi_route error invalid\n");
+    } else {
+#if CONFIG_MUSE_ENABLED
+        if (!muse_glue_wifi_route(ssid->valuestring, object ? &route : NULL)) printf("@wifi_route error busy\n");
+#else
+        (void)wifi_route_command(ssid->valuestring, object ? &route : NULL);   // used from the next join
+#endif
+    }
+    cJSON_Delete(root);
+    fflush(stdout);
+    return true;
+}
+
+// wifi_routes lists every network's override, wifi_routes=clear removes them.
+static bool routes_command(const char *line) {
+    bool clear = !strcmp(line, "wifi_routes=clear");
+    if (!clear && strcmp(line, "wifi_routes")) return false;
+#if CONFIG_MUSE_ENABLED
+    if (!muse_glue_wifi_routes(clear)) printf("@wifi_routes error busy\n");
+#else
+    (void)wifi_routes_command(clear);   // the network in use follows at its next join
+#endif
+    fflush(stdout);
+    return true;
+}
+
+// wifi_route=, wifi_routes, net.check and net.renew.
+static bool network_command(const char *line) {
+    if (!wifi_route_ready() && (!strncmp(line, "wifi_route", 10) || !strcmp(line, "net.check") || !strcmp(line, "net.renew"))) {
+        // SAFE mode is Bluetooth only: no Wi-Fi, no lwIP and no task to do these.
+        printf("@%.*s error wifi_off\n", (int)strcspn(line, "="), line);
+        fflush(stdout);
+        return true;
+    }
+    if (route_command(line) || routes_command(line)) return true;
+    if (!strcmp(line, "net.check")) {
+        net_check_start();
+        return true;
+    }
+    if (!strcmp(line, "net.renew")) {
+        // What half a lease's time does by itself: ">net.check" then counts one more lease.
+        printf("@net.renew %s\n", wifi_route_renew() ? "sent" : "error no_lease");
+        fflush(stdout);
+        return true;
+    }
+    return false;
+}
 
 static bool proxy_command(const char *line) {
     const char *prefix = "wifi_proxy=";
@@ -130,6 +214,7 @@ bool sdk_token_console_command(const char *line) {
     if (pair_confirm_console_command(line)) return true;   // test rigs (dev builds only)
 #endif
     if (proxy_command(line)) return true;
+    if (network_command(line)) return true;
     if (!strcmp(line, "version")) {
         // The web flasher reads the version back before it says Done.
         printf("@version %s\n", esp_app_get_description()->version);

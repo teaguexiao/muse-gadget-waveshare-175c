@@ -1,4 +1,5 @@
 # Copyright (c) Meta Platforms, Inc. and affiliates.
+# Modified for muse-gadget-waveshare-175c by teaguexiao; see .github/CHANGES.md.
 # Licensed under the Apache License, Version 2.0 (the "License");
 # you may not use this file except in compliance with the License.
 # You may obtain a copy of the License at http://www.apache.org/licenses/LICENSE-2.0
@@ -8,8 +9,8 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 idf_component_register(
-    SRCS "network_proxy.c" "network_proxy_socket.c" "network_proxy_tls.c"
+    SRCS "network_proxy.c" "network_proxy_socket.c" "network_proxy_tls.c" "network_proxy_dns.c"
     INCLUDE_DIRS "include"
     REQUIRES cjson esp-tls tcp_transport
-    PRIV_REQUIRES esp_timer
+    PRIV_REQUIRES esp_timer esp_netif lwip
 )

@@ -1,4 +1,5 @@
 /* Copyright (c) Meta Platforms, Inc. and affiliates.
+ * Modified for muse-gadget-waveshare-175c by teaguexiao; see .github/CHANGES.md.
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
  * You may obtain a copy of the License at http://www.apache.org/licenses/LICENSE-2.0
@@ -25,6 +26,11 @@ int network_proxy_tls_connect(const char *host, int hostlen, int port,
 // Caller destroys the transport after esp_http_client_cleanup (also on init
 // failure). use_tls follows the HTTP client URL scheme.
 esp_transport_handle_t network_proxy_http_transport(bool use_tls);
+// After a connection to one of Muse's servers (muse_server_hosts.h) failed:
+// the next one looks its name up again instead of taking the address kept
+// from last time, which a router's DNS may have got wrong. Certificates are
+// checked as ever. Not from the lwIP task.
+void network_proxy_dns_forget(void);
 #ifdef __cplusplus
 }
 #endif

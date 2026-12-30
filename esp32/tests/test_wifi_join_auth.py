@@ -1,4 +1,5 @@
 # Copyright (c) Meta Platforms, Inc. and affiliates.
+# Modified for muse-gadget-waveshare-175c by teaguexiao; see .github/CHANGES.md.
 #
 # Licensed under the Apache License, Version 2.0 (the "License");
 # you may not use this file except in compliance with the License.
@@ -104,6 +105,9 @@ class WifiJoinAuthTest(unittest.TestCase):
 
     def test_a_network_heard_only_as_wpa3_is_wpa3(self) -> None:
         self.run_case("wpa3_only")
+
+    def test_each_join_uses_its_own_gateway_override(self) -> None:
+        self.run_case("route")
 
     def test_a_crowded_scan_keeps_the_saved_networks(self) -> None:
         self.run_case("dense")

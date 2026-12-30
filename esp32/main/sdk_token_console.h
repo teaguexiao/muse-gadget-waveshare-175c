@@ -1,5 +1,6 @@
 /*
  * Copyright (c) Meta Platforms, Inc. and affiliates.
+ * Modified for muse-gadget-waveshare-175c by teaguexiao; see .github/CHANGES.md.
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -29,7 +30,8 @@
 // ">version" answers "@version <the app's version>": the web flasher reads it
 // back after installing and says Done only if it's the build it installed.
 
-// Also handles wifi_proxy= JSON settings/readback (esp32/README.md). Both
+// Also handles wifi_route= JSON (a saved network's own gateway and DNS),
+// net.check and net.renew (esp32/README.md), and wifi_proxy= JSON settings/readback (esp32/README.md). Both
 // entry points stay serial-only.
 // Handles one console line, without its leading '>'. False if the line isn't
 // one of these commands. Muse boards' console calls it (muse_input_set_console_hook).

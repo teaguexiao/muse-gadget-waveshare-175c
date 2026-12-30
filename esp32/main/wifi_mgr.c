@@ -1,5 +1,6 @@
 /*
  * Copyright (c) Meta Platforms, Inc. and affiliates.
+ * Modified for muse-gadget-waveshare-175c by teaguexiao; see .github/CHANGES.md.
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -16,6 +17,8 @@
 
 #include "wifi_mgr.h"
 #include "wifi_known.h"
+#include "net_prefs.h"
+#include "wifi_route.h"
 #include "network_proxy_tls.h"
 
 #include <string.h>
@@ -692,6 +695,7 @@ void wifi_mgr_init(void) {
     ESP_ERROR_CHECK(esp_netif_init());
     ESP_ERROR_CHECK(esp_event_loop_create_default());
     s_sta_netif = esp_netif_create_default_wifi_sta();
+    wifi_route_init(s_sta_netif);
 
     wifi_init_config_t cfg = WIFI_INIT_CONFIG_DEFAULT();
     ESP_ERROR_CHECK(esp_wifi_init(&cfg));
@@ -860,6 +864,15 @@ bool wifi_mgr_connect(const char *ssid, const char *password, wifi_known_auth_t 
         wc.sta.sort_method = WIFI_CONNECT_AP_BY_SIGNAL;
     }
 
+    // Which gateway this network goes through comes first: one that can't be
+    // read fails the join, which is tried again, rather than quietly use the
+    // router's.
+    wifi_route_t route;
+    if (!net_prefs_get_route(ssid, &route)) {
+        ESP_LOGE(TAG, "not joining %s: its gateway setting can't be read", ssid);
+        return false;
+    }
+
     // Let a join in progress (or a connection) wind down first; with none,
     // that would only cost half a second of every rejoin.
     if (!atomic_load(&s_sta_idle)) {
@@ -871,6 +884,7 @@ bool wifi_mgr_connect(const char *ssid, const char *password, wifi_known_auth_t 
     wifi_known_join_proxy(ssid, auth, &proxy);
     network_proxy_set_active(&proxy);
     network_proxy_wipe(&proxy, sizeof(proxy));
+    wifi_route_set_current(&route);
 
     s_retry = 0;
     atomic_store(&s_join_failure, (int)JOIN_FAILURE_UNKNOWN);

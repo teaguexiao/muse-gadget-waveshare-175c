@@ -1,5 +1,6 @@
 /*
  * Copyright (c) Meta Platforms, Inc. and affiliates.
+ * Modified for muse-gadget-waveshare-175c by teaguexiao; see .github/CHANGES.md.
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -60,6 +61,7 @@
     {"phy", NULL},                     /* ESP-IDF's RF calibration for this unit */                              \
     {"muse_boot", NULL},               /* muse_bootguard.c: the image whose crashes turned Muse off */           \
     {"mg_smp", NULL},                  /* mg_smp_esp.c: the bootloader image's rollback verdict */               \
+    {"net_prefs", NULL},               /* net_prefs.c: a network's own gateway and DNS, Wi-Fi or phone first */  \
     {"link_time", NULL},               /* noise_device_key_time.c: the floor under the trusted clock */          \
     {"muse_spk", NULL},                /* muse_spk_dsp.c: this unit's speaker tuning */                          \
     {"epd154g", NULL},                 /* epd_154g.c: partial refreshes since the panel's last full one */       \

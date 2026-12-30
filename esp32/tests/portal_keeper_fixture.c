@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+// Modified for muse-gadget-waveshare-175c by teaguexiao; see .github/CHANGES.md.
 // Run the production Wi-Fi keeper (muse_glue.c) through a phone setup that follows a keyboard join that never
 // joined, and through saved networks that can't be read, with NVS, the radio and the portal faked. argv[1]: the case.
 #include <assert.h>
@@ -29,6 +30,7 @@
 #define KEEP_WIFI 16
 #define KEEP_PROXY 32
 #define KEEP_JOIN 64
+#define KEEP_ROUTE 128
 #define STACK_MONITOR_INIT 0
 #define MUSE_SSID_MAX 32
 #define MUSE_PASS_MAX 64
@@ -116,6 +118,8 @@ static bool none_nearby_lately(void) { return false; }
 static bool muse_state_asleep(void) { return false; }
 static int64_t esp_timer_get_time(void) { return now_us; }
 static void save_proxy(int64_t *next_try) { (void)next_try; }
+static void do_route(int64_t *next_try) { (void)next_try; }
+__attribute__((unused)) static void app_person_gate_done(void) {}
 static void stack_monitor_poll(stack_monitor_t *s) { (void)s; }
 // The keyboard's network can't be joined (a wrong password); nothing else is in range either.
 static app_wifi_join_t app_wifi_join_saved(int timeout_ms, bool first) {

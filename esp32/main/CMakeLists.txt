@@ -1,4 +1,5 @@
 # Copyright (c) Meta Platforms, Inc. and affiliates.
+# Modified for muse-gadget-waveshare-175c by teaguexiao; see .github/CHANGES.md.
 #
 # Licensed under the Apache License, Version 2.0 (the "License");
 # you may not use this file except in compliance with the License.
@@ -35,6 +36,10 @@ set(GADGET_SRCS
     "diagnostic_log.c"
     "link_events.c"
     "link_probe.c"
+    "wifi_route.c"
+    "net_prefs.c"
+    "ping_once.c"
+    "net_check.c"
     "stack_monitor.c"
     "bug_report.c"
     "ota.c"

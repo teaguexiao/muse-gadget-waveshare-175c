@@ -1,5 +1,6 @@
 /*
  * Copyright (c) Meta Platforms, Inc. and affiliates.
+ * Modified for muse-gadget-waveshare-175c by teaguexiao; see .github/CHANGES.md.
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -27,3 +28,4 @@ static inline int network_proxy_tls_connect(const char *h, int n, int port, cons
 }
 static inline void network_proxy_wipe_fake(void *p, unsigned n) { memset(p, 0, n); }
 #define network_proxy_wipe network_proxy_wipe_fake
+void network_proxy_dns_forget(void);   /* the harness counts them */

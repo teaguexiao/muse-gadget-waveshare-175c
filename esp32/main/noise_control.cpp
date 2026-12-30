@@ -13,6 +13,7 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
+/* Modified for muse-gadget-waveshare-175c by teaguexiao; see .github/CHANGES.md. */
 
 #include "ble_commands.h"
 #include "noise_control.h"
@@ -3700,6 +3701,7 @@ static session_result_t run_session(stack_monitor_t *stack) {
                                   NOISE_PORT, &cfg, tls);
     if (r != 1) {
         ESP_LOGE(TAG, "TLS connect failed: %d", r);
+        if (muse_server_noise_allowed(tls_host)) network_proxy_dns_forget();   // look it up again next time
 #if CONFIG_ESP_TLS_CLIENT_SESSION_TICKETS
         tls_resume_failed(&s_tls_resume, tls);
 #endif

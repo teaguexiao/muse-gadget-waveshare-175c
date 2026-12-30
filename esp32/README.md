@@ -1,5 +1,6 @@
 <!--
 Copyright (c) Meta Platforms, Inc. and affiliates.
+Modified for muse-gadget-waveshare-175c by teaguexiao; see .github/CHANGES.md.
 
 Licensed under the Apache License, Version 2.0 (the "License");
 you may not use this file except in compliance with the License.
@@ -264,6 +265,37 @@ server, port, authentication presence and whether a write is pending; credential
 are omitted. Full UI boards answer `saving` and then `saved` (or a storage
 error) after the keeper writes and reads back the value. Headless boards answer
 `saved` after readback; the change applies to subsequent cloud connections.
+
+## Per-network gateway and DNS
+
+A network can use another router on the same LAN than the one its DHCP
+server names, for this gadget alone. The address and lease still come from
+DHCP; the override goes back in place on every lease, renewal and rejoin.
+Over serial, with the exact SSID:
+
+```text
+>wifi_route={"ssid":"Office","route":{"gateway":"192.0.2.2","dns":"192.0.2.2"}}
+>wifi_route={"ssid":"Office"}
+>wifi_route={"ssid":"Office","route":{"type":"off"}}
+```
+
+`gateway` or `dns` alone leaves the other to DHCP. The board answers
+`@wifi_route saved` (a board with the full UI then rejoins the network if it's
+the one in use; others use it from the next join), or the setting as JSON.
+`>wifi_routes` lists every network's, and `>wifi_routes=clear` removes them
+all. Nothing but a clear removes one: it's kept apart from the pairing and the
+saved networks, so pairing again, Reset pairing, forgetting the network or an
+update leaves it, and it can be set before the network is saved. Clear them
+before the gadget goes to someone else, since they name your networks. While
+its gateway is down the gadget stays with it, never the DHCP one, and says so
+on the screen, in the log and as `route_gateway_silent` in `>net.check`. A
+gateway that isn't on the leased subnet is ignored along with its DNS server,
+and logged. In SAFE mode, where Wi-Fi is off, all of these answer
+`error wifi_off`.
+
+`>net.check` prints the address, gateway and DNS server in use, DHCP's own,
+the number of leases since boot, and whether Muse's servers resolve and accept
+a verified TLS connection. `>net.renew` renews the DHCP lease now.
 
 The encrypted BLE `provision_v2` object optionally accepts the same `proxy`
 object. An absent field preserves the saved setting for that SSID, unless the

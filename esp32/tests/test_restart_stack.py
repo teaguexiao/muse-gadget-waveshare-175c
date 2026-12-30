@@ -1,4 +1,5 @@
 # Copyright (c) Meta Platforms, Inc. and affiliates.
+# Modified for muse-gadget-waveshare-175c by teaguexiao; see .github/CHANGES.md.
 # Licensed under the Apache License, Version 2.0 (the "License");
 # you may not use this file except in compliance with the License.
 # You may obtain a copy of the License at http://www.apache.org/licenses/LICENSE-2.0
@@ -146,6 +147,7 @@ static uint32_t delayed_ms;
 #define pdMS_TO_TICKS(ms) (ms)
 static void vTaskDelay(uint32_t ms) { delayed_ms += ms; }
 static bool proxy_command(const char *line) { (void)line; return false; }
+static bool network_command(const char *line) { (void)line; return false; }
 static bool muse_restart_hang_word(const char *line, char *out, size_t n) { (void)line, (void)out, (void)n; return false; }
 static bool muse_bootguard_console_word(const char *line, char *out, size_t n) { (void)line, (void)out, (void)n; return false; }
 static bool identity_sdk_token_valid(const char *t) { return !strncmp(t, "mgst_", 5); }
