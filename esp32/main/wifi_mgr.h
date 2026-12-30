@@ -1,5 +1,6 @@
 /*
  * Copyright (c) Meta Platforms, Inc. and affiliates.
+ * Modified for muse-gadget-waveshare-175c by teaguexiao; see .github/CHANGES.md.
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -64,6 +65,9 @@ void wifi_mgr_cancel_join(void);
 // in time) or "timeout" (nothing heard back in time); "" after a join that
 // worked, or when the driver's reason says none of these. A string literal.
 const char *wifi_mgr_last_join_failure(void);
+// A join was refused since the last call because its network's saved gateway
+// setting makes no sense (net_prefs.h): only the person can put that right.
+bool wifi_mgr_take_route_damaged(void);
 
 // Seed the last channel used by a provisioned SSID. Connect will scan this
 // channel first without pinning a BSSID, so mesh/router changes still fall

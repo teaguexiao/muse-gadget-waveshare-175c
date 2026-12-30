@@ -175,15 +175,20 @@ wifi_route_health_t wifi_route_check(void) {
     return now;
 }
 
+static const char *not_ok(net_prefs_read_t how) {
+    return how == NET_PREFS_DAMAGED ? "error damaged" : "error storage";
+}
+
 bool wifi_route_command(const char *ssid, const wifi_route_t *set) {
     wifi_route_t now = {0};
     bool saved = false;
+    net_prefs_read_t how = NET_PREFS_OK;
     if (set) {
-        saved = net_prefs_set_route(ssid, set) && net_prefs_get_route(ssid, &now)
+        saved = net_prefs_set_route(ssid, set) && net_prefs_get_route(ssid, &now) == NET_PREFS_OK
                 && now.gateway == set->gateway && now.dns == set->dns;
         printf("@wifi_route %s\n", saved ? "saved" : "error storage");
-    } else if (!net_prefs_get_route(ssid, &now)) {
-        printf("@wifi_route error storage\n");
+    } else if ((how = net_prefs_get_route(ssid, &now)) != NET_PREFS_OK) {
+        printf("@wifi_route %s\n", not_ok(how));
     } else {
         char gw[16], dns[16];
         cJSON *status = cJSON_CreateObject();
@@ -206,8 +211,9 @@ bool wifi_routes_command(bool clear) {
         cleared = net_prefs_clear_routes();
         printf("@wifi_routes %s\n", cleared ? "cleared" : "error storage");
     } else {
-        char *text = net_prefs_list_routes();
-        printf("@wifi_routes %s\n", text ? text : "error storage");
+        net_prefs_read_t how;
+        char *text = net_prefs_list_routes(&how);
+        printf("@wifi_routes %s\n", text ? text : not_ok(how));
         cJSON_free(text);
     }
     fflush(stdout);

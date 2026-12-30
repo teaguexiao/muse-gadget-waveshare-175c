@@ -831,6 +831,8 @@ static void do_route(int64_t *next_try) {
     portEXIT_CRITICAL(&s_lock);
 }
 
+#define ROUTE_DAMAGED "Gateway setting damaged"
+
 #if CONFIG_MUSE_WIFI_PORTAL
 #define KEEPER_STACK_BYTES 9216
 #else
@@ -849,6 +851,7 @@ static void keeper_task(void *arg) {
     bool napped = false;
     bool wifi_stopped = false;
     uint32_t retry = 0;   // changes the setup operation gate kept from being written
+    bool route_damaged = false, route_said = false;
     bool setup_done = config_setup_complete();
     if (setup_done && muse_settings_ble_on()) {
         // Registered devices boot with the phone companion off; the settings
@@ -969,6 +972,7 @@ static void keeper_task(void *arg) {
                 s_joining = false;
             }
             int64_t now = esp_timer_get_time();
+            route_damaged = wifi_mgr_take_route_damaged();
             if (r == APP_WIFI_JOINED) {
                 set_fail("");
                 s_away = false;
@@ -989,7 +993,7 @@ static void keeper_task(void *arg) {
                 away_backoff = away_backoff * 2 > AWAY_MAX_US ? AWAY_MAX_US : away_backoff * 2;
                 ESP_LOGI(TAG, "no saved wifi network nearby; looking again in %d s", (int)(wait / 1000000));
             } else if (r == APP_WIFI_FAILED) {
-                set_fail("Can't join; retrying");
+                set_fail(route_damaged ? ROUTE_DAMAGED : "Can't join; retrying");
                 s_away = false;
                 // Waking the screen or a talk press retries at once
                 // (muse_wifi_apply).
@@ -1002,6 +1006,15 @@ static void keeper_task(void *arg) {
                 next_try = now + 1000 * 1000;
             }
             s_linked = config_is_provisioned();
+        }
+        // Refused for its gateway setting, by a join of the keeper's or of a
+        // setup from the phone: said once until a network is joined.
+        route_damaged = wifi_mgr_take_route_damaged() || route_damaged;
+        if (wifi_mgr_is_connected()) {
+            route_damaged = route_said = false;
+        } else if (route_damaged && !route_said) {
+            muse_state_set_hint_for(ROUTE_DAMAGED, 15000);
+            route_said = true;
         }
 
         pending = 0;

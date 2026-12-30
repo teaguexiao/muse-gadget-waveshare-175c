@@ -128,10 +128,17 @@ bool ping_once(uint32_t a, int ms) { (void)ms; pings++; if (on_ping) on_ping(); 
 static wifi_route_t saved;
 static bool write_fails;
 bool net_prefs_set_route(const char *s, const wifi_route_t *r) { if (strcmp(s, "Office") || write_fails) return false; saved = *r; return true; }
-bool net_prefs_get_route(const char *s, wifi_route_t *out) { memset(out, 0, sizeof(*out)); if (strcmp(s, "Office")) return false; *out = saved; return true; }
+net_prefs_read_t net_prefs_get_route(const char *s, wifi_route_t *out) {
+    memset(out, 0, sizeof(*out));
+    if (!strcmp(s, "bad")) return NET_PREFS_DAMAGED;
+    if (strcmp(s, "Office")) return NET_PREFS_UNREAD;
+    *out = saved;
+    return NET_PREFS_OK;
+}
 static bool lwip_up;   /* esp_netif_init() ran: tcpip_exec aborts without it */
 static int listed, cleared;
-char *net_prefs_list_routes(void) {
+char *net_prefs_list_routes(net_prefs_read_t *how) {
+    *how = NET_PREFS_OK;
     listed++;
     cJSON *none = cJSON_CreateArray();
     char *text = cJSON_PrintUnformatted(none);
@@ -287,6 +294,7 @@ class WifiRoute(unittest.TestCase):
         self.assertEqual(out, ["@wifi_route error invalid"] * (len(bad) + 2))
         out = self.console("wifi_route=" + json.dumps({"ssid": "x", "route": {"dns": "192.0.2.2"}}), 'wifi_route={"ssid":"x"}')
         self.assertEqual(out, ["@wifi_route error storage", "@wifi_route error storage"])
+        self.assertEqual(self.console('wifi_route={"ssid":"bad"}'), ["@wifi_route error damaged"])
 
     def test_the_diagnostics(self):
         self.assertEqual(self.console("net.check", "net.renew", "net.other"),

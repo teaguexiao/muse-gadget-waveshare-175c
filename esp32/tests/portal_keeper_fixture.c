@@ -119,6 +119,9 @@ static bool muse_state_asleep(void) { return false; }
 static int64_t esp_timer_get_time(void) { return now_us; }
 static void save_proxy(int64_t *next_try) { (void)next_try; }
 static void do_route(int64_t *next_try) { (void)next_try; }
+#define ROUTE_DAMAGED "Gateway setting damaged"
+static bool wifi_mgr_take_route_damaged(void) { return false; }
+static void muse_state_set_hint_for(const char *text, unsigned ms) { (void)text; (void)ms; }
 __attribute__((unused)) static void app_person_gate_done(void) {}
 static void stack_monitor_poll(stack_monitor_t *s) { (void)s; }
 // The keyboard's network can't be joined (a wrong password); nothing else is in range either.

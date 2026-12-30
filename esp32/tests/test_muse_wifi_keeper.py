@@ -129,10 +129,12 @@ static bool app_wifi_nap(void) {
 }
 static bool muse_state_asleep(void) { return false; }
 static int64_t esp_timer_get_time(void) { return (at + 10LL) * 1000000; }
+static bool join_refused, route_damage;   /* for its damaged gateway setting */
 static app_wifi_join_t app_wifi_join_saved(int timeout, bool first) {
     (void)timeout; joined_first = first;
     if (gate_busy) return APP_WIFI_BUSY;
     joins++;
+    if (join_refused) { route_damage = true; return APP_WIFI_FAILED; }
     // join_saved_networks cancels wifi_mgr's reconnects before scanning.
     wifi_mgr_disconnect();
     connected = true;
@@ -196,6 +198,9 @@ static wifi_route_t s_route_next;
 static bool wifi_route_command(const char *ssid, const wifi_route_t *set) { (void)ssid; return set && route_saves; }
 typedef struct { wifi_route_t set; } wifi_route_state_t;
 static wifi_route_t route_now;   /* the network in use's */
+static bool wifi_mgr_take_route_damaged(void) { bool was = route_damage; route_damage = false; return was; }
+static int hints;
+static void muse_state_set_hint_for(const char *text, unsigned ms) { (void)ms; assert(strstr(text, "damaged")); hints++; }
 static int routes_cleared;
 static void wifi_route_get_state(wifi_route_state_t *st) { st->set = route_now; }
 static bool wifi_route_is_set(const wifi_route_t *r) { return r->gateway || r->dns; }
@@ -223,7 +228,7 @@ static void xTaskNotifyWait(int a, unsigned b, uint32_t *pending, int wait) {
 }
 ''' + constants + "\n".join(function_source(glue, f) for f in (
             "static bool seen_in_scan_locked(", "static void op_wifi_set(", "static void op_wifi_join(",
-            "static void op_wifi_forget(")) + function_source(glue, "static bool save_saved(") + function_source(glue, "static void save_proxy(") + function_source(glue, "bool muse_glue_wifi_route(") + function_source(glue, "bool muse_glue_wifi_routes(") + function_source(glue, "static void do_route(") + function_source(glue, "static void keeper_task(") + r'''
+            "static void op_wifi_forget(")) + function_source(glue, "static bool save_saved(") + function_source(glue, "static void save_proxy(") + function_source(glue, "bool muse_glue_wifi_route(") + function_source(glue, "bool muse_glue_wifi_routes(") + '\n#define ROUTE_DAMAGED "Gateway setting damaged"\n' + function_source(glue, "static void do_route(") + function_source(glue, "static void keeper_task(") + r'''
 static void run(void) {
     apply_tick();
     if (!setjmp(tick_end)) keeper_task(NULL);
@@ -454,6 +459,12 @@ int main(int argc, char **argv) {
         assert(!muse_glue_wifi_route("Office", NULL) && !muse_glue_wifi_routes(true) && !s_route_pending);
         break;
     }
+    case 29: { // A damaged gateway setting: said once however often it's refused, and again after a network worked.
+        for (int i = 0; i < 4; i++) ticks[i] = (tick_t){ .on = true, .saved = true, .connected = i == 2 };
+        join_refused = true; nticks = 4; run();
+        assert(joins == 3 && hints == 2);
+        break;
+    }
     default: return 2;
     }
     return 0;
@@ -499,6 +510,9 @@ int main(int argc, char **argv) {
 
     def test_gateway_commands_without_a_keeper_are_refused(self):
         self.run_case(26)
+
+    def test_a_damaged_gateway_setting_is_said_once(self):
+        self.run_case(29)
 
     def test_connected_on_is_unchanged(self):
         self.run_case(5)

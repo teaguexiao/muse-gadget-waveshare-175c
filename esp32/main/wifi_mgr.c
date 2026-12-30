@@ -107,6 +107,7 @@ static atomic_int s_join_failure = ATOMIC_VAR_INIT(0);
 static atomic_bool s_join_associated = ATOMIC_VAR_INIT(false);
 // Why the last wifi_mgr_connect() failed (wifi_mgr_last_join_failure()).
 static const char *s_last_join_failure = "";
+static atomic_bool s_route_damaged;   // wifi_mgr_take_route_damaged()
 static int s_reconnect_backoff_ms = 1000;  // grows on consecutive failures
 // Connectivity history: record only IP-up/down transitions, not every retry.
 static bool s_has_ip = false;
@@ -758,6 +759,20 @@ bool wifi_mgr_connect(const char *ssid, const char *password, wifi_known_auth_t 
         return false;
     }
 
+    // Which gateway this network goes through comes first, before the radio is
+    // taken: one that can't be read fails the join, which is tried again,
+    // rather than quietly use the router's.
+    wifi_route_t route;
+    net_prefs_read_t read = net_prefs_get_route(ssid, &route);
+    if (read != NET_PREFS_OK) {
+        s_last_join_failure = "";
+        if (read == NET_PREFS_DAMAGED) atomic_store(&s_route_damaged, true);
+        ESP_LOGE(TAG, "not joining %s: its gateway setting %s", ssid,
+                 read == NET_PREFS_DAMAGED ? "is damaged; set it again (>wifi_route=) or clear them all (>wifi_routes=clear)"
+                                           : "couldn't be read this time");
+        return false;
+    }
+
     TickType_t started = xTaskGetTickCount();
     TickType_t timeout_ticks = pdMS_TO_TICKS(timeout_ms);
     bool connected = false;
@@ -862,15 +877,6 @@ bool wifi_mgr_connect(const char *ssid, const char *password, wifi_known_auth_t 
         // No cached BSSID — full scan to find the best AP.
         wc.sta.scan_method = WIFI_ALL_CHANNEL_SCAN;
         wc.sta.sort_method = WIFI_CONNECT_AP_BY_SIGNAL;
-    }
-
-    // Which gateway this network goes through comes first: one that can't be
-    // read fails the join, which is tried again, rather than quietly use the
-    // router's.
-    wifi_route_t route;
-    if (!net_prefs_get_route(ssid, &route)) {
-        ESP_LOGE(TAG, "not joining %s: its gateway setting can't be read", ssid);
-        return false;
     }
 
     // Let a join in progress (or a connection) wind down first; with none,
@@ -998,6 +1004,10 @@ void wifi_mgr_disconnect(void) {
     // while the boot scan runs).
     if (!atomic_load(&s_sta_idle)) esp_wifi_disconnect();
     xEventGroupClearBits(s_events, BIT_CONNECTED | BIT_GOT_IP);
+}
+
+bool wifi_mgr_take_route_damaged(void) {
+    return atomic_exchange(&s_route_damaged, false);
 }
 
 const char *wifi_mgr_last_join_failure(void) {

@@ -39,6 +39,7 @@ ROOT = Path(__file__).resolve().parents[1]
 JSON = cjson_dir()
 
 HARNESS = r"""
+#define _GNU_SOURCE
 #include <arpa/inet.h>
 #include <assert.h>
 #include <stdbool.h>
@@ -119,7 +120,7 @@ esp_err_t nvs_erase_key(nvs_handle_t h, const char *key) {
 static uint32_t ip(const char *s) { struct in_addr a; assert(inet_pton(AF_INET, s, &a) == 1); return a.s_addr; }
 static bool set_as(const char *ssid, const char *gw, const char *dns) {
     wifi_route_t r;
-    return net_prefs_get_route(ssid, &r) && r.gateway == (gw ? ip(gw) : 0) && r.dns == (dns ? ip(dns) : 0);
+    return net_prefs_get_route(ssid, &r) == NET_PREFS_OK && r.gateway == (gw ? ip(gw) : 0) && r.dns == (dns ? ip(dns) : 0);
 }
 #define KEPT() assert(set_as("Office", "192.0.2.201", "192.0.2.202"))
 /* As app_run() starts: whatever a power cut left of a reset. */
@@ -174,18 +175,45 @@ int main(void) {
 
     /* All of them listed, and cleared at once: nothing of any network's stays. */
     assert(net_prefs_set_route("Office", &r) && net_prefs_set_route("Home", &other));
-    char *list = net_prefs_list_routes();
-    assert(list && !strcmp(list, "[{\"ssid\":\"Office\",\"gateway\":\"192.0.2.201\",\"dns\":\"192.0.2.202\"},"
+    net_prefs_read_t how;
+    char *list = net_prefs_list_routes(&how);
+    assert(list && how == NET_PREFS_OK && !strcmp(list, "[{\"ssid\":\"Office\",\"gateway\":\"192.0.2.201\",\"dns\":\"192.0.2.202\"},"
                                  "{\"ssid\":\"Home\",\"dns\":\"192.0.2.9\"}]"));
     free(list);
     assert(net_prefs_clear_routes() && set_as("Office", NULL, NULL) && set_as("Home", NULL, NULL));
     assert(!strcmp(e[find("net_prefs", "routes")].value, "[]") && net_prefs_talk() == NET_TALK_PHONE_FIRST);
-    unreadable = "routes"; assert(!net_prefs_list_routes()); unreadable = NULL;
+    unreadable = "routes"; assert(!net_prefs_list_routes(&how) && how == NET_PREFS_UNREAD); unreadable = NULL;
 
     /* Unreadable is said, never taken for none (wifi_mgr_connect() doesn't join by the router's then). */
     assert(net_prefs_set_route("Office", &r));
-    unreadable = "routes"; assert(!net_prefs_get_route("Office", &other) && !other.gateway && !net_prefs_set_route("Office", &off));
+    unreadable = "routes"; assert(net_prefs_get_route("Office", &other) == NET_PREFS_UNREAD && !other.gateway);
+    assert(!net_prefs_set_route("Office", &off) && !net_prefs_set_route("Home", &r));   /* nor written over */
     unreadable = NULL; KEPT();
+
+    /* One damaged entry stops its own network alone, is listed as such, and is mended or cleared by itself. */
+    static const char *const bad[] = {"\"g\":\"192.0.2\"", "\"g\":7,\"d\":\"192.0.2.9\"", "\"d\":\"\"", "\"x\":1"};
+    char *text;
+    for (int k = 0; k < 4; k++) {
+        assert(asprintf(&text, "[{\"s\":\"Office\",%s},{\"s\":\"Home\",\"d\":\"192.0.2.9\"},{},7]", bad[k]) > 0);
+        assert(nvs_open("net_prefs", NVS_READWRITE, &h) == ESP_OK && nvs_set_str(h, "routes", text) == ESP_OK);
+        free(text);
+        assert(net_prefs_get_route("Office", &other) == NET_PREFS_DAMAGED && !other.gateway && !other.dns);
+        assert(set_as("Home", NULL, "192.0.2.9") && set_as("Cafe", NULL, NULL));
+        list = net_prefs_list_routes(&how);
+        assert(list && strstr(list, "{\"ssid\":\"Office\",\"damaged\":true}") && strstr(list, "192.0.2.9"));
+        free(list);
+        assert(net_prefs_set_route("Office", k % 2 ? &r : &off) && set_as("Office", k % 2 ? "192.0.2.201" : NULL, k % 2 ? "192.0.2.202" : NULL));
+        assert(set_as("Home", NULL, "192.0.2.9"));
+    }
+    /* The list itself damaged: no network's is known, so none is taken for "none", until it's cleared or set. */
+    for (int k = 0; k < 4; k++) {
+        assert(nvs_set_str(h, "routes", k % 2 ? "{}" : "[{\"s\":\"Off") == ESP_OK);
+        assert(net_prefs_get_route("Office", &other) == NET_PREFS_DAMAGED && net_prefs_get_route("Cafe", &other) == NET_PREFS_DAMAGED);
+        assert(!net_prefs_list_routes(&how) && how == NET_PREFS_DAMAGED && !net_prefs_set_route("Office", &off));
+        assert(k < 2 ? net_prefs_clear_routes() : net_prefs_set_route("Office", &r));
+        assert(set_as("Cafe", NULL, NULL));
+    }
+    KEPT();
 
     /* No more than it holds, and those it has stay. */
     char name[16];
@@ -217,8 +245,8 @@ class NetPrefsTest(unittest.TestCase):
     def test_the_join_asks_for_it_before_anything_else(self):
         source = (ROOT / "main/wifi_mgr.c").read_text()
         join = source[source.index("bool wifi_mgr_connect("):]
-        read = join.index("if (!net_prefs_get_route(ssid, &route)) {")
-        self.assertIn("return false;", join[read:read + 200])
+        read = join.index("net_prefs_get_route(ssid, &route)")
+        self.assertLess(read, join.index("xSemaphoreTake(s_scan_mutex"))   # refused, it holds nothing
         self.assertLess(read, join.index("esp_wifi_disconnect();"))
         self.assertLess(read, join.index("wifi_route_set_current(&route);"))
 

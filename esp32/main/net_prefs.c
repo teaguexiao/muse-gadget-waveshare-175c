@@ -59,16 +59,21 @@ static bool write_text(const char *key, const char *text) {
     return ok;
 }
 
-// The saved overrides, an empty array for none. NULL: they couldn't be read.
-static cJSON *routes(void) {
+// The saved overrides, an empty array for none. NULL: *how says why.
+static cJSON *routes(net_prefs_read_t *how) {
     esp_err_t err;
     char *text = read_text(ROUTES_KEY, &err);
-    if (!text) return err == ESP_ERR_NVS_NOT_FOUND ? cJSON_CreateArray() : NULL;
-    cJSON *root = cJSON_Parse(text);
+    *how = NET_PREFS_UNREAD;
+    cJSON *root = text ? cJSON_Parse(text) : err == ESP_ERR_NVS_NOT_FOUND ? cJSON_CreateArray() : NULL;
+    if (root && cJSON_IsArray(root)) {
+        *how = NET_PREFS_OK;
+    } else if (text) {
+        *how = NET_PREFS_DAMAGED;
+        cJSON_Delete(root);
+        root = NULL;
+    }
     free(text);
-    if (root && cJSON_IsArray(root)) return root;
-    cJSON_Delete(root);
-    return NULL;
+    return root;
 }
 
 static const char *item_ssid(const cJSON *item) {
@@ -82,33 +87,46 @@ static uint32_t item_addr(const cJSON *item, const char *key) {
     return cJSON_IsString(text) && inet_pton(AF_INET, text->valuestring, &a) == 1 ? a.s_addr : 0;
 }
 
+// An address that's there and isn't one, or neither: not as it was saved.
+static bool item_damaged(const cJSON *item) {
+    cJSON *g = cJSON_GetObjectItemCaseSensitive(item, "g"), *d = cJSON_GetObjectItemCaseSensitive(item, "d");
+    return (g && !item_addr(item, "g")) || (d && !item_addr(item, "d")) || (!g && !d);
+}
+
 static bool add_addr(cJSON *item, const char *key, uint32_t addr) {
     char text[INET_ADDRSTRLEN];
     struct in_addr a = {.s_addr = addr};
     return !addr || (inet_ntop(AF_INET, &a, text, sizeof(text)) && cJSON_AddStringToObject(item, key, text));
 }
 
-bool net_prefs_get_route(const char *ssid, wifi_route_t *out) {
+net_prefs_read_t net_prefs_get_route(const char *ssid, wifi_route_t *out) {
     memset(out, 0, sizeof(*out));
-    cJSON *root = routes();
-    if (!root) return false;
+    net_prefs_read_t how;
+    cJSON *root = routes(&how);
+    if (!root) return how;
     cJSON *item;
     cJSON_ArrayForEach(item, root) {
         if (!ssid || strcmp(item_ssid(item), ssid)) continue;
+        if (item_damaged(item)) {
+            how = NET_PREFS_DAMAGED;
+            break;
+        }
         out->gateway = item_addr(item, "g");
         out->dns = item_addr(item, "d");
         break;
     }
     cJSON_Delete(root);
-    return true;
+    return how;
 }
 
 bool net_prefs_set_route(const char *ssid, const wifi_route_t *route) {
     if (!ssid || !ssid[0] || !route) return false;
-    cJSON *root = routes();
+    net_prefs_read_t how;
+    cJSON *root = routes(&how);
     if (!root) {
-        // Unreadable text is replaced only by a new setting, never by a clear.
-        if (!wifi_route_is_set(route)) return false;
+        // A list damaged whole is replaced only by a new setting, never by a
+        // clear, and one that just couldn't be read by neither.
+        if (how != NET_PREFS_DAMAGED || !wifi_route_is_set(route)) return false;
         root = cJSON_CreateArray();
     }
     for (int i = cJSON_GetArraySize(root) - 1; i >= 0; i--) {
@@ -129,19 +147,22 @@ bool net_prefs_set_route(const char *ssid, const wifi_route_t *route) {
     return ok;
 }
 
-char *net_prefs_list_routes(void) {
-    cJSON *root = routes(), *out = root ? cJSON_CreateArray() : NULL, *item;
+char *net_prefs_list_routes(net_prefs_read_t *how) {
+    cJSON *root = routes(how), *out = root ? cJSON_CreateArray() : NULL, *item;
     bool ok = out != NULL;
     cJSON_ArrayForEach(item, root) {
         cJSON *one = ok ? cJSON_CreateObject() : NULL;
-        ok = one && cJSON_AddStringToObject(one, "ssid", item_ssid(item)) && add_addr(one, "gateway", item_addr(item, "g"))
-             && add_addr(one, "dns", item_addr(item, "d")) && cJSON_AddItemToArray(out, one);
+        ok = one && cJSON_AddStringToObject(one, "ssid", item_ssid(item))
+             && (item_damaged(item) ? cJSON_AddTrueToObject(one, "damaged") != NULL
+                                    : add_addr(one, "gateway", item_addr(item, "g")) && add_addr(one, "dns", item_addr(item, "d")))
+             && cJSON_AddItemToArray(out, one);
         if (!ok) {
             cJSON_Delete(one);
             break;
         }
     }
     char *text = ok ? cJSON_PrintUnformatted(out) : NULL;
+    if (root && !text) *how = NET_PREFS_UNREAD;
     cJSON_Delete(out);
     cJSON_Delete(root);
     return text;

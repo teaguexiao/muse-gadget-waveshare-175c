@@ -66,9 +66,11 @@ bool wifi_known_join_proxy(const char *ssid, wifi_known_auth_t auth, network_pro
 
 // Its gateway override (wifi_route.c, tests/test_wifi_route.py): what the join made current.
 static wifi_route_t s_saved_route, s_route;
-bool net_prefs_get_route(const char *ssid, wifi_route_t *out) {
-    *out = strcmp(ssid, "home") ? (wifi_route_t){0} : s_saved_route;
-    return true;
+static net_prefs_read_t s_route_read;   // home's
+net_prefs_read_t net_prefs_get_route(const char *ssid, wifi_route_t *out) {
+    bool home = !strcmp(ssid, "home");
+    *out = home ? s_saved_route : (wifi_route_t){0};
+    return home ? s_route_read : NET_PREFS_OK;
 }
 void wifi_route_set_current(const wifi_route_t *route) { s_route = *route; }
 void wifi_route_init(void *netif) { (void)netif; }
@@ -764,6 +766,16 @@ int main(int argc, char **argv) {
         CHECK(join("home", "home-pass") && s_route.gateway == 1 && s_route.dns == 2);
         CHECK(join("cafe", "cafe-pass") && !wifi_route_is_set(&s_route));
         CHECK(join("home", "home-pass") && s_route.gateway == 1);
+        // One that can't be read or is damaged: that network isn't joined, nothing else is held up, and it is
+        // again once it can be.
+        for (int i = 0; i < 2; i++) {
+            s_route_read = i ? NET_PREFS_DAMAGED : NET_PREFS_UNREAD;
+            CHECK(!join("home", "home-pass") && !join("home", "home-pass"));
+            CHECK(wifi_mgr_take_route_damaged() == (i == 1) && !wifi_mgr_take_route_damaged());
+            CHECK(join("cafe", "cafe-pass"));
+            s_route_read = NET_PREFS_OK;
+            CHECK(join("home", "home-pass") && s_route.gateway == 1);
+        }
         printf("PASS route\n");
     } else if (!strcmp(which, "dense")) {
         // More, stronger networks than a scan keeps: the saved one is kept
