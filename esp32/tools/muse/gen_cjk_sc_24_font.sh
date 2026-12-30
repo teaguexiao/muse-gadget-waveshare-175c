@@ -71,7 +71,7 @@ NAMES = set(map(ord, "喆堃镕昇玥珺翀赟琎祎燊垚犇璟珣瑄玙瑀昉�
                      "薷藁蘅虓蛟衎裎觐訚谞豳贲轸辚迤逯邕郄郇鄯酆钘钜铄铉铤锃锴锳镈镛闳阆陟霁鞮頔颋颙馗騄骅骕骞鲲鹍鹓麒黻"))
 # kTGH is "2013:N", N the place in the table: level 1 to 3500, 2 to 6500.
 keep = gb | {c for c, n in tgh.items() if n <= 6500 or c in NAMES}
-print(",".join(hex(c) for c in sorted(c for c in keep if c <= 0xFFFF)))
+print(",".join(hex(c) for c in sorted(keep)))   # level 2 has three past U+FFFF
 EOF
 )
 npx -y lv_font_conv@1.5.3 --font "$TMP/noto.otf" --size 24 --bpp 2 \
