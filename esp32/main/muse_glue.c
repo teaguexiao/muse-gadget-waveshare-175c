@@ -823,6 +823,13 @@ static bool route_in_use(const char *ssid) {
     return s_route_in_use;
 }
 
+// The network in use goes by an older override than the one just saved for it.
+static bool route_is_old(void) {
+    char on[MUSE_SSID_MAX + 1];
+    return wifi_mgr_connected_ssid(on, sizeof(on)) && (!s_route_due_ssid[0] || !strcmp(on, s_route_due_ssid))
+           && wifi_route_use(on) == WIFI_ROUTE_USE_OLD;
+}
+
 // Has the network in use take the override just saved for it: that takes a new
 // lease, so it's left and joined again, never while the phone is setting the
 // gadget up, which that would fail. It's said to be applied once a lease of
@@ -839,9 +846,11 @@ static void follow_route(int64_t *next_try) {
         s_route_due = NULL;
         waiting = false;
     } else if (use == WIFI_ROUTE_USE_OLD && app_rejoin_gate_try()) {
-        wifi_mgr_disconnect();
-        *next_try = 0;
-        app_setup_gate_give();
+        if (route_is_old()) {   // still: another may have been joined meanwhile
+            wifi_mgr_disconnect();
+            *next_try = 0;
+        }
+        app_rejoin_gate_give();
         waiting = false;
     } else if (use == WIFI_ROUTE_USE_OLD && !waiting) {
         ESP_LOGI(TAG, "gateway setting: another setup operation is active; the change waits for it");
@@ -908,7 +917,7 @@ static void keeper_task(void *arg) {
             // It rejoins the network in use, as a gateway change does.
             if (app_rejoin_gate_try()) {
                 save_proxy(&next_try);
-                app_setup_gate_give();
+                app_rejoin_gate_give();
             } else {
                 retry |= KEEP_PROXY;
             }

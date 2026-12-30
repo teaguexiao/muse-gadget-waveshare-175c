@@ -117,7 +117,8 @@ static atomic_bool s_scanning;
 static int xTimerChangePeriod(TimerHandle_t t, int p, int w) {
     (void)t; (void)p; (void)w; timer_pending = true; return 1;
 }
-static void esp_wifi_disconnect(void) { disconnects++; connected = false; }
+static bool must_hold, rejoin_held;
+static void esp_wifi_disconnect(void) { assert(!must_hold || rejoin_held); disconnects++; connected = false; }
 static void xEventGroupClearBits(int a, int b) { (void)a; (void)b; }
 static void esp_wifi_connect(void) { connects++; }
 ''' + function_source(wifi, "static unsigned new_link_gen(") + "\n" + function_source(wifi, "void wifi_mgr_disconnect(") + "\n" + function_source(
@@ -136,6 +137,7 @@ static app_wifi_join_t app_wifi_join_saved(int timeout, bool first) {
     joins++;
     if (join_refused) { route_damage = true; return APP_WIFI_FAILED; }
     // join_saved_networks cancels wifi_mgr's reconnects before scanning.
+    must_hold = false;
     wifi_mgr_disconnect();
     connected = true;
     return APP_WIFI_JOINED;
@@ -174,7 +176,15 @@ static int creds_saves, forgets;
 static bool gate_held;
 static bool app_setup_gate_try(void) { if (gate_busy || gate_held) return false; return gate_held = true; }
 static bool prompt_up;   /* the phone's pairing prompt, before any step of the setup holds the gate (app.c) */
-static bool app_rejoin_gate_try(void) { return !prompt_up && app_setup_gate_try(); }
+/* rejoin_held: the gate, with no prompt coming up while it lasts */
+static void (*before_gate)(void);   /* another task's, just before it's taken */
+static bool app_rejoin_gate_try(void) {
+    if (before_gate) before_gate();
+    return !prompt_up && app_setup_gate_try() && (rejoin_held = true);
+}
+static void app_setup_gate_give(void);
+static void app_rejoin_gate_give(void) { assert(rejoin_held); rejoin_held = false; app_setup_gate_give(); }
+static void joins_home(void);
 static void begins_joining(void);
 static void app_person_gate_done(void) {}
 static void app_setup_gate_give(void) { assert(gate_held); gate_held = false; }
@@ -231,6 +241,7 @@ static bool wifi_routes_command(bool clear, wifi_route_in_use_t in_use) {
     return clear;
 }
 static void *s_keeper;
+static void joins_home(void) { strcpy(ap_ssid, "Home"); route_now = (wifi_route_t){0}; }
 static bool wifi_mgr_connected_ssid(char *out, size_t cap) { (void)snprintf(out, cap, "%s", ap_ssid); return connected; }
 static void apply_tick(void) {
     tick_t *t = &ticks[at];
@@ -253,7 +264,7 @@ static void xTaskNotifyWait(int a, unsigned b, uint32_t *pending, int wait) {
 }
 ''' + constants + "\n".join(function_source(glue, f) for f in (
             "static bool seen_in_scan_locked(", "static void op_wifi_set(", "static void op_wifi_join(",
-            "static void op_wifi_forget(")) + function_source(glue, "static bool save_saved(") + function_source(glue, "static void save_proxy(") + function_source(glue, "bool muse_glue_wifi_route(") + function_source(glue, "bool muse_glue_wifi_routes(") + 'static const char *s_route_due;\nstatic char s_route_due_ssid[33];\nstatic bool s_route_in_use;\n#define ROUTE_DAMAGED "Gateway setting damaged"\n' + function_source(glue, "static bool route_in_use(") + function_source(glue, "static void follow_route(") + function_source(glue, "static void do_route(") + function_source(glue, "static void keeper_task(") + r'''
+            "static void op_wifi_forget(")) + function_source(glue, "static bool save_saved(") + function_source(glue, "static void save_proxy(") + function_source(glue, "bool muse_glue_wifi_route(") + function_source(glue, "bool muse_glue_wifi_routes(") + 'static const char *s_route_due;\nstatic char s_route_due_ssid[33];\nstatic bool s_route_in_use;\n#define ROUTE_DAMAGED "Gateway setting damaged"\n' + function_source(glue, "static bool route_in_use(") + function_source(glue, "static bool route_is_old(") + function_source(glue, "static void follow_route(") + function_source(glue, "static void do_route(") + function_source(glue, "static void keeper_task(") + r'''
 static void run_from(uint32_t bits) {   /* with something asked for as it starts */
     kicked = bits; ticks[1] = ticks[2] = ticks[0]; nticks = 3; apply_tick();
     if (!setjmp(tick_end)) keeper_task(NULL);
@@ -501,7 +512,7 @@ int main(int argc, char **argv) {
         assert(said_in_use && office_route.gateway == 7 && s_route_due && !s_route_pending);
         for (int i = 0; i < 100; i++) follow_route(&next);
         assert(!disconnects && next == 99 && connected && s_route_due);
-        gate_busy = false; follow_route(&next);
+        gate_busy = false; must_hold = true; follow_route(&next);
         assert(disconnects == 1 && next == 0 && !gate_held);
         break;
     }
@@ -538,7 +549,7 @@ int main(int argc, char **argv) {
         for (int i = 0; i < 3; i++) ticks[i] = (tick_t){ .on = true, .saved = true, .connected = true };
         nticks = 3; run();
         assert(!disconnects && s_proxy_pending && !active_proxy.type);
-        prompt_up = false; at = 0; run_from(KEEP_PROXY);
+        prompt_up = false; at = 0; must_hold = true; run_from(KEEP_PROXY);   // dropped only while it's held
         assert(disconnects && !s_proxy_pending && active_proxy.type == 2 && !gate_held);
         break;
     }
@@ -552,6 +563,12 @@ int main(int argc, char **argv) {
         connected = true; s_route_set = true; s_route_next.gateway = 7; route_unread = true;
         int64_t next = 99; do_route(&next); follow_route(&next);
         assert(!disconnects && s_route_due);
+        break;
+    }
+    case 33: { // Another network joined just before the gate was taken: that one isn't dropped for it.
+        connected = true; s_route_set = true; s_route_next.gateway = 7; before_gate = joins_home;
+        int64_t next = 99; do_route(&next);
+        assert(!disconnects && connected && next == 99 && s_route_due && !gate_held);
         break;
     }
     default: return 2;
@@ -601,7 +618,7 @@ int main(int argc, char **argv) {
         self.run_case(26)
 
     def test_a_gateway_change_waits_for_a_setup_from_the_phone_or_a_join(self):
-        for case in (27, 28, 30, 31, 32):
+        for case in (27, 28, 30, 31, 32, 33):
             with self.subTest(case=case):
                 self.run_case(case)
 

@@ -106,8 +106,10 @@ muse_portal_state_t app_portal_try_wifi(const char *ssid, const char *password, 
 bool app_setup_gate_take(int wait_ms);
 bool app_setup_gate_try(void);
 // The same for a change that drops the Wi-Fi in use to join it again: not from the pairing prompt on either, when no
-// step of the setup holds the gate yet but the phone counts on that connection.
+// step of the setup holds the gate yet but the phone counts on that connection. While it's held no prompt comes up and
+// nothing is joined, so look again at which network is in use, then drop it. Give it back with app_rejoin_gate_give().
 bool app_rejoin_gate_try(void);
+void app_rejoin_gate_give(void);
 void app_person_gate_done(void);
 void app_wifi_want(bool on);
 void app_setup_gate_give(void);

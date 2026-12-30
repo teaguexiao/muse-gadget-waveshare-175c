@@ -6701,9 +6701,15 @@ bool app_setup_gate_try(void) {
 
 bool app_rejoin_gate_try(void) {
     if (setup_goes_first() || !app_setup_gate_try()) return false;
+    setup_window_lock_take();   // the prompt comes up under it
     if (!setup_goes_first()) return true;
-    operation_gate_give();   // the prompt came up just then
+    app_rejoin_gate_give();   // it came up just then
     return false;
+}
+
+void app_rejoin_gate_give(void) {
+    setup_window_lock_give();
+    operation_gate_give();
 }
 
 // Wi-Fi turned off or on by the person: off, a join under way ends now. Any task.
