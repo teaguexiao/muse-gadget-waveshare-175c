@@ -61,9 +61,7 @@ static bool write_text(const char *key, const char *text) {
 
 #define PLAIN_DEPTH 8   // the list is 2 deep; deeper is damage, and stack
 
-// Past one JSON value and the space around it, NULL if it isn't one. cJSON
-// fails alike for text that's no JSON and for no memory, and only the first is
-// damage: this tells them apart, and takes no memory.
+// Past one JSON value and the space around it, NULL if it isn't one.
 static const char *skip_space(const char *p) {
     return p + strspn(p, " \t\r\n");
 }
@@ -76,33 +74,40 @@ static const char *past_string(const char *p) {
     return p + 1;
 }
 
-static const char *past_value(const char *p, int depth) {
-    p = skip_space(p);
-    if (*p == '[' || *p == '{') {
-        char close = *p == '[' ? ']' : '}';
-        if (depth >= PLAIN_DEPTH) return NULL;
-        p = skip_space(p + 1);
-        if (*p == close) return skip_space(p + 1);
-        for (;;) {
-            if (close == '}') {
-                p = past_string(skip_space(p));
-                if (!p || *(p = skip_space(p)) != ':') return NULL;
-                p++;
-            }
-            p = past_value(p, depth + 1);
-            if (!p || (*p != ',' && *p != close)) return NULL;
-            if (*p++ == close) return skip_space(p);
-        }
+static const char *past_scalar(const char *p) {
+    static const char *const words[] = {"true", "false", "null"};
+    for (int i = 0; i < 3; i++) {
+        if (!strncmp(p, words[i], strlen(words[i]))) return p + strlen(words[i]);
     }
-    if (*p == '"') {
-        p = past_string(p);
-    } else {
-        size_t n = strspn(p, "+-.0123456789Eaeflnrstu");   // a number, true, false or null
-        p = n ? p + n : NULL;
-    }
-    return p ? skip_space(p) : NULL;
+    char *end;
+    (void)strtod(p, &end);
+    return (*p == '-' || (*p >= '0' && *p <= '9')) && end != p ? end : NULL;
 }
 
+static const char *past_value(const char *p, int depth) {
+    p = skip_space(p);
+    if (*p != '[' && *p != '{') {
+        p = *p == '"' ? past_string(p) : past_scalar(p);
+        return p ? skip_space(p) : NULL;
+    }
+    char close = *p == '[' ? ']' : '}';
+    if (depth >= PLAIN_DEPTH) return NULL;
+    p = skip_space(p + 1);
+    if (*p == close) return skip_space(p + 1);
+    for (;;) {
+        if (close == '}') {
+            p = past_string(skip_space(p));
+            if (!p || *(p = skip_space(p)) != ':') return NULL;
+            p++;
+        }
+        p = past_value(p, depth + 1);
+        if (!p || (*p != ',' && *p != close)) return NULL;
+        if (*p++ == close) return skip_space(p);
+    }
+}
+
+// Whether text is one JSON array and nothing else. cJSON can't say: it takes
+// an array with anything after it, and fails alike for damage and for no memory.
 static bool is_array_text(const char *text) {
     const char *end = *skip_space(text) == '[' ? past_value(text, 0) : NULL;
     return end && !*end;
@@ -112,16 +117,17 @@ static bool is_array_text(const char *text) {
 static cJSON *routes(net_prefs_read_t *how) {
     esp_err_t err;
     char *text = read_text(ROUTES_KEY, &err);
+    cJSON *root = NULL;
     *how = NET_PREFS_UNREAD;
-    cJSON *root = text ? cJSON_Parse(text) : err == ESP_ERR_NVS_NOT_FOUND ? cJSON_CreateArray() : NULL;
-    if (root && cJSON_IsArray(root)) {
-        *how = NET_PREFS_OK;
-    } else if (text) {
-        *how = is_array_text(text) ? NET_PREFS_UNREAD : NET_PREFS_DAMAGED;
-        cJSON_Delete(root);
-        root = NULL;
+    if (!text) {
+        root = err == ESP_ERR_NVS_NOT_FOUND ? cJSON_CreateArray() : NULL;
+    } else if (is_array_text(text)) {
+        root = cJSON_Parse(text);   // NULL: no memory
+    } else {
+        *how = NET_PREFS_DAMAGED;
     }
     free(text);
+    if (root) *how = NET_PREFS_OK;
     return root;
 }
 

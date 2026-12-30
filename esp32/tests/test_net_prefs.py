@@ -210,12 +210,14 @@ int main(void) {
         assert(set_as("Home", NULL, "192.0.2.9"));
     }
     /* The list itself damaged: no network's is known, so none is taken for "none", until it's cleared. */
-    for (int k = 0; k < 4; k++) {
-        assert(nvs_set_str(h, "routes", k % 2 ? "{}" : "[{\"s\":\"Off") == ESP_OK);
+    static const char *const lists[] = {"[{\"s\":\"Off", "{}", "", "[{\"s\":\"Office\",\"g\":\"192.0.2.201\"}]x",
+                                        "[{\"s\":\"Office\",\"g\":\"192.0.2.201\"}] []", "[],", "[nul]", "[{\"s\":\"Office\"},]"};
+    for (int k = 0; k < 8; k++) {
+        assert(nvs_set_str(h, "routes", lists[k]) == ESP_OK);
         assert(net_prefs_get_route("Office", &other) == NET_PREFS_DAMAGED && net_prefs_get_route("Cafe", &other) == NET_PREFS_DAMAGED);
         assert(!net_prefs_list_routes(&how) && how == NET_PREFS_DAMAGED && !net_prefs_set_route("Office", &off));
         /* Other networks' may still be in it: a new one is refused, not written over it. */
-        assert(!net_prefs_set_route("Office", &r) && !strcmp(e[find("net_prefs", "routes")].value, k % 2 ? "{}" : "[{\"s\":\"Off"));
+        assert(!net_prefs_set_route("Office", &r) && !strcmp(e[find("net_prefs", "routes")].value, lists[k]));
         assert(net_prefs_clear_routes() && set_as("Cafe", NULL, NULL) && net_prefs_set_route("Office", &r));
         KEPT();
     }
