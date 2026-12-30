@@ -123,7 +123,8 @@ err_t dhcp_renew(struct netif *n) { assert(n == &sta); ack(); return ERR_OK; }
 /* One saved network, "Office". */
 static bool gateway_up = true;
 static int pings;
-bool ping_once(uint32_t a, int ms) { (void)ms; pings++; assert(a == ip("198.51.100.201")); return gateway_up; }
+static void (*on_ping)(void);
+bool ping_once(uint32_t a, int ms) { (void)ms; pings++; if (on_ping) on_ping(); assert(a == ip("198.51.100.201")); return gateway_up; }
 static wifi_route_t saved;
 static bool write_fails;
 bool net_prefs_set_route(const char *s, const wifi_route_t *r) { if (strcmp(s, "Office") || write_fails) return false; saved = *r; return true; }
@@ -197,6 +198,13 @@ int main(int argc, char **argv) {
     lease_ip = "198.51.100.91"; wifi_route_set_current(&ours); ack();
     assert(wifi_route_check() == WIFI_ROUTE_OK);
     gateway_up = false; g_log[0] = 0;
+    /* A probe (>net.check) finds it down and leaves the news to the heartbeat's check. */
+    wifi_route_get_state(&st);
+    assert(wifi_route_probe(&st) == WIFI_ROUTE_SILENT && wifi_route_health() == WIFI_ROUTE_OK && !g_log[0]);
+    /* Another network joined while it was asked: what it found is the last one's. */
+    on_ping = ack;
+    assert(wifi_route_check() == WIFI_ROUTE_OK && wifi_route_health() == WIFI_ROUTE_OK);
+    on_ping = NULL; g_log[0] = 0;
     assert(wifi_route_check() == WIFI_ROUTE_SILENT && wifi_route_health() == WIFI_ROUTE_SILENT);
     assert(strstr(g_log, "198.51.100.201 doesn't answer"));
     for (int i = 0; i < 3; i++) assert(wifi_route_renew() && uses("198.51.100.201", "198.51.100.201", NULL));

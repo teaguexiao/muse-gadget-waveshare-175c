@@ -253,7 +253,7 @@ struct conn_t {
 };
 
 static conn_t s_conn;
-static bool s_connected;
+static std::atomic<bool> s_connected{false};   /* the session task writes it; muse_chat_up() reads it from any */
 static std::atomic<bool> s_idle_closed{false};   /* closed for being idle: the next turn opens it again */
 /* The voice turn whose end goes out, or has (muse_chat_turn_withdraw()). */
 static std::atomic<uint32_t> s_committed{0};

@@ -91,7 +91,7 @@ static void check_task(void *arg) {
     (void)wifi_mgr_connected_ssid(ssid, sizeof(ssid));
     wifi_route_state_t route;
     wifi_route_get_state(&route);
-    wifi_route_health_t health = wifi_route_check();
+    wifi_route_health_t health = wifi_route_probe(&route);
     cJSON_AddBoolToObject(out, "connected", connected);
     cJSON_AddStringToObject(out, "ssid", ssid);
     add_addr(out, "ip", ip.ip.addr);

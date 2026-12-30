@@ -67,12 +67,15 @@ void wifi_route_get_state(wifi_route_state_t *out);
 bool wifi_route_renew(void);
 
 // How the current network's own gateway is doing. A check pings it (up to 2 s:
-// not from the UI or a watched task) and logs a change.
+// not from the UI or a watched task), logs a change and is what health says
+// from then on, unless the network or its override changed meanwhile. Only the
+// heartbeat checks; a probe asks the same and leaves all that alone.
 typedef enum {
     WIFI_ROUTE_OK,           // it answers, or there's none set (or no lease yet)
     WIFI_ROUTE_SILENT,       // in use, and it doesn't answer
     WIFI_ROUTE_OFF_SUBNET,   // not on this network: DHCP's are in use
 } wifi_route_health_t;
+wifi_route_health_t wifi_route_probe(const wifi_route_state_t *st);
 wifi_route_health_t wifi_route_check(void);
 wifi_route_health_t wifi_route_health(void);   // the last check's
 

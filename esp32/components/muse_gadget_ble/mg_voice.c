@@ -57,7 +57,7 @@ static const char *TAG = "mg.voice";
 #else
 #define POLICY MG_POLICY_AUTO
 #endif
-static volatile mg_policy_t s_policy = POLICY;
+static _Atomic(mg_policy_t) s_policy = POLICY;   /* the serial console writes it; any task reads it */
 
 void mg_voice_set_wifi_first(bool wifi_first)
 {

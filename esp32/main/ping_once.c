@@ -16,6 +16,7 @@
 
 #include "ping_once.h"
 
+#include <stdatomic.h>
 #include <string.h>
 
 #include "lwip/icmp.h"
@@ -28,8 +29,8 @@ bool ping_once(uint32_t addr, int timeout_ms) {
     if (fd < 0) return true;   // no telling: say nothing of it
     struct timeval wait = {.tv_sec = timeout_ms / 1000, .tv_usec = timeout_ms % 1000 * 1000};
     setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &wait, sizeof(wait));
-    static uint16_t s_seq;
-    struct icmp_echo_hdr echo = {.type = ICMP_ECHO, .id = 0x4d47, .seqno = lwip_htons(++s_seq)};
+    static _Atomic uint16_t s_seq;   // the heartbeat and >net.check may both be here
+    struct icmp_echo_hdr echo = {.type = ICMP_ECHO, .id = 0x4d47, .seqno = lwip_htons((uint16_t)(atomic_fetch_add(&s_seq, 1) + 1))};
     echo.chksum = inet_chksum(&echo, sizeof(echo));
     struct sockaddr_in to = {.sin_family = AF_INET, .sin_addr.s_addr = addr};
     bool answered = false;

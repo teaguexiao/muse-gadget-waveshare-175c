@@ -150,13 +150,19 @@ wifi_route_health_t wifi_route_health(void) {
     return atomic_load(&s_health);
 }
 
+wifi_route_health_t wifi_route_probe(const wifi_route_state_t *st) {
+    return !st->leases || !st->set.gateway ? WIFI_ROUTE_OK
+           : st->off_subnet ? WIFI_ROUTE_OFF_SUBNET
+           : ping_once(st->set.gateway, 1000) || ping_once(st->set.gateway, 1000) ? WIFI_ROUTE_OK
+           : WIFI_ROUTE_SILENT;
+}
+
 wifi_route_health_t wifi_route_check(void) {
-    wifi_route_state_t st;
+    wifi_route_state_t st, after;
     wifi_route_get_state(&st);
-    wifi_route_health_t now = !st.leases || !st.set.gateway ? WIFI_ROUTE_OK
-                              : st.off_subnet ? WIFI_ROUTE_OFF_SUBNET
-                              : ping_once(st.set.gateway, 1000) || ping_once(st.set.gateway, 1000) ? WIFI_ROUTE_OK
-                              : WIFI_ROUTE_SILENT;
+    wifi_route_health_t now = wifi_route_probe(&st);
+    wifi_route_get_state(&after);
+    if (after.leases != st.leases || after.set.gateway != st.set.gateway) return atomic_load(&s_health);   // not this one's
     if (atomic_exchange(&s_health, now) != now) {
         char gw[16];
         text_of(st.set.gateway, gw);
