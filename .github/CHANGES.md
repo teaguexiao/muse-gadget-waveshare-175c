@@ -10,14 +10,14 @@ the OFL and the copyright notice are untouched, so it doesn't carry our notice. 
 adapted from files already in this repository say "Adapted from" at the top. `LICENSE` and all existing copyright
 notices are unchanged.
 
-`.github/175c/check_notices.py` checks that no such notice or list entry is missing. CI runs it after the build and the
-tests.
+`.github/175c/check_notices.py` checks that no such notice or list entry is missing, and that the commit above
+is the one this branch last merged from upstream. CI runs it after the build and the tests.
 
 A file can appear under more than one topic.
 
 ## 1. Gateway and DNS per network, and network diagnostics
 
-Every time the gadget gets or renews its address, the chosen gateway and DNS server are put back in place. The setting has a store of its own, `net_prefs`, apart from the pairing and the list of Wi-Fi networks, and only a clear command removes it. A change waits for a setup under way before the gadget reconnects with it, and a damaged setting stops only its own network. If the gateway is down the gadget says so but doesn't fall back to the one from DHCP. `>wifi_routes` lists every setting and `>wifi_routes=clear` clears them all. Also adds `>net.check` and `>net.renew`, and looks a name up again after a failed connection to Muse (certificate checks are unchanged).
+Every time the gadget gets or renews its address, the chosen gateway and DNS server are put back in place. The setting has a store of its own, `net_prefs`, apart from the pairing and the list of Wi-Fi networks, and only a clear command removes it. A change of it, or of a proxy, waits for a setup from the phone, from its prompt on, before the gadget reconnects with it. A damaged setting stops only its own network, and only the clear command writes over a list that's damaged or can't be read. If the gateway is down the gadget says so but doesn't fall back to the one from DHCP. `>wifi_routes` lists every setting and `>wifi_routes=clear` clears them all. Also adds `>net.check` and `>net.renew`, and looks a name up again after a failed connection to Muse (certificate checks are unchanged).
 
 <details><summary>Changed files (24)</summary>
 
@@ -158,7 +158,7 @@ Once the pairing prompt is up, token maintenance, lookups and reconnects don't s
 
 ## 5. Bluetooth through the phone, and choosing the route
 
-`CONFIG_MUSE_GADGET_BLE_ROUTE_WIFI_FIRST` uses Wi-Fi while Muse is really connected over it, and the phone otherwise. `>talk_first=` changes the order. A recording that couldn't be sent over Wi-Fi goes through the phone only when Muse can't already have it. If none of its audio reached the phone, it's tried again later; if some did, or its end can't be confirmed, it's never sent again by itself but kept under Settings > Unsent note. `CONFIG_MUSE_CLASSIC_FACE` keeps the official Wi-Fi build's main screen.
+`CONFIG_MUSE_GADGET_BLE_ROUTE_WIFI_FIRST` uses Wi-Fi while Muse is really connected over it, and the phone otherwise. `>talk_first=` changes the order. A recording that couldn't be sent over Wi-Fi goes through the phone only when Muse can't already have it. If none of its audio reached the phone, it's tried again later; if some did, or there's no telling, it's never sent again by itself but kept under Settings > Unsent note. `CONFIG_MUSE_CLASSIC_FACE` keeps the official Wi-Fi build's main screen.
 
 <details><summary>Changed files (28)</summary>
 
@@ -201,7 +201,7 @@ Once the pairing prompt is up, token maintenance, lookups and reconnects don't s
 
 ## 6. Muse's own voice over Wi-Fi
 
-`CONFIG_MUSE_NATIVE_TTS`, off by default and on in the public 1.75C configuration. It uses the endpoint `stream_tts()` in the official Linux SDK uses, and tries the message under a second name if the first isn't found, with code adapted from [bowwow-muse-ai-stick](https://github.com/bowwowxx/bowwow-muse-ai-stick) (commit 4d6f01c, Apache-2.0). If no speech comes, or it stops for 20 seconds partway, the text is still shown in full.
+`CONFIG_MUSE_NATIVE_TTS`, off by default and on in the public 1.75C configuration. It uses the endpoint `stream_tts()` in the official Linux SDK uses, and tries the message under a second name if the first isn't found, with code adapted from [bowwow-muse-ai-stick](https://github.com/bowwowxx/bowwow-muse-ai-stick) (commit 4d6f01c, Apache-2.0). If no speech comes, or it stops for 20 seconds partway, the captions go on at reading pace; they hold the first 1,023 bytes of each message.
 
 <details><summary>Changed files (4)</summary>
 
@@ -223,11 +223,12 @@ Once the pairing prompt is up, token maintenance, lookups and reconnects don't s
 
 The configuration is in `.github/175c/build.sh`.
 
-<details><summary>New files (11)</summary>
+<details><summary>New files (12)</summary>
 
 - `.github/175c/build.sh`
 - `.github/175c/check_notices.py`
 - `.github/175c/test.sh`
+- `.github/175c/test_check_notices.py`
 - `.github/175c/upstream`
 - `.github/CHANGES.md`
 - `.github/README.md`

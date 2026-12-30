@@ -2,9 +2,12 @@
 
 There are two branches:
 
-- `main` is a copy of `main` in [meta/muse-gadget-sdk](https://github.com/meta/muse-gadget-sdk) as of the last sync, with
-  no commits of our own.
-- `waveshare-175c` is the default branch and holds every change.
+- `main` is a plain copy of `main` in [meta/muse-gadget-sdk](https://github.com/meta/muse-gadget-sdk), with no commits of
+  our own. It's as new as its last update.
+- `waveshare-175c` is the default branch and holds every change, on top of the upstream commit it last merged.
+
+The two needn't match: `main` is often newer than what `waveshare-175c` has merged. The commit this project is based on is
+the one in [`175c/upstream`](175c/upstream) and at the top of [CHANGES.md](CHANGES.md), not whatever `main` is at.
 
 Now that `waveshare-175c` is public, **merge only: never rebase or force-push it**, so other people's clones keep
 working.
@@ -33,14 +36,16 @@ git merge upstream/main
 git rev-parse upstream/main > .github/175c/upstream    # what the notice check compares with
 ```
 
-Put the same commit at the top of [CHANGES.md](CHANGES.md): the notice check wants the two to agree. Once the sync has been
-merged, bring the public copy of `main` up to it:
+Put the same commit at the top of [CHANGES.md](CHANGES.md): the notice check wants both to be the
+commit where this branch and upstream's `main` part, and asks upstream for that. Once the sync has been merged, bring the
+public `main` up to date too:
 
 ```sh
-git push public "$(cat .github/175c/upstream):refs/heads/main"
+git push public upstream/main:refs/heads/main
 ```
 
-If that's refused, `main` has commits it shouldn't have. Find out why before you go on, and don't force it.
+If that's refused, fetch upstream again and look for commits in `main` that upstream doesn't have. There should be none;
+don't force it.
 
 **Resolving conflicts:** work out what each side is trying to do, then combine them; don't simply take one side of a
 file. Where upstream has added the same feature, use theirs, remove ours and update [CHANGES.md](CHANGES.md). These are

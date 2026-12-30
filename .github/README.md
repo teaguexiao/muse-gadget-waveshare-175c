@@ -37,7 +37,7 @@ Muse firmware for the round **Waveshare ESP32-S3-Touch-AMOLED-1.75C**, based on 
 | Feature | What it does |
 |---|---|
 | Automatic choice of Wi-Fi or phone | Uses Wi-Fi while Muse can be reached over it. When it can't, and your paired phone is connected over Bluetooth, a talk press goes through the Muse app instead (the screen says "Via phone") |
-| Replies in Muse's own voice over Wi-Fi | Speaks the reply to a voice note in Muse's own voice, with captions on the screen. If no speech comes, or it stops partway, you still get the full text |
+| Replies in Muse's own voice over Wi-Fi | Speaks the reply to a voice note in Muse's own voice, with captions on the screen. If no speech comes, or it stops partway, the captions go on without it |
 | 24 px Simplified Chinese captions | Noto Sans SC (the same design as Source Han Sans), covering all the hanzi of GB2312 and of levels 1 and 2 of China's Table of General Standard Chinese Characters, and some more used in names |
 | Same layout | With the larger Chinese font, the avatar and the English captions stay where the official Wi-Fi build has them |
 | Gateway and DNS per network | On a Wi-Fi network you choose, routes the gadget through another router on the same LAN. Stored separately, so pairing again keeps it |
@@ -80,8 +80,10 @@ Tested on a computer only so far:
 
 - the chosen gateway surviving a new pairing, Reset pairing and forgetting the network;
 - phone setup coming first, and the messages when setup fails;
-- handing an already recorded note to the phone, and keeping one the phone may have only in part;
-- changing the gateway during setup or while connecting, and a damaged gateway setting;
+- handing an already recorded note to the phone, and keeping it under **Unsent note** when the gadget can't tell whether
+  it arrived;
+- changing the gateway or a proxy during setup from the phone or while connecting, the answers over serial, and gateway
+  settings that are damaged or can't be read;
 - speech that stops partway;
 - `>talk_first=phone` (phone first).
 
@@ -233,8 +235,9 @@ The top of the main screen shows which way your next message is expected to go:
 | Ready | Over Wi-Fi |
 | Via phone | Over Bluetooth through your phone, which has to be paired and connected, with the Muse app signed in |
 
-**"MAY HAVE SENT - SEE SETTINGS":** the phone dropped out while a saved note was going through it. Look in the Muse app
-first. If the note isn't there, open **Settings > Unsent note** and choose **Send again**, or **Delete**. The gadget never
+**"MAY HAVE SENT - SEE SETTINGS":** a saved note was going through the phone, and the gadget can't tell whether it
+arrived: the phone dropped out or reconnected, or you pressed the talk button before the app had answered. Look in the
+Muse app first. If the note isn't there, open **Settings > Unsent note** and choose **Send again**, or **Delete**. The gadget never
 sends it again by itself. It keeps only the latest such note, for up to 30 minutes, and a restart or new notes that need
 the memory remove it.
 
@@ -264,21 +267,26 @@ Clear:
 >wifi_route={"ssid":"MyWiFi","route":{"type":"off"}}
 ```
 
-`>wifi_routes` lists all of them, and `>wifi_routes=clear` clears them all at once (it answers `@wifi_routes cleared`).
+`>wifi_routes` lists all of them, and `>wifi_routes=clear` clears them all at once.
 
 | Answer | Meaning |
 |---|---|
 | `@wifi_route saved next_join` | Saved. The gadget isn't on that network now; it's used from the next connection |
 | `@wifi_route saved pending` | Saved, and about to take effect: the gadget reconnects, after setup from the phone if one is running |
-| `@wifi_route applied` | In effect. With `off_subnet` after it, the gateway isn't on this network, so it isn't used |
-| `@wifi_route error damaged` | The saved setting can't be read; see below |
+| `@wifi_route applied` | In effect on that network. With `off_subnet` after it, the gateway isn't on this network, so it isn't used |
+| `@wifi_routes cleared` | All cleared. The gadget isn't on any network now |
+| `@wifi_routes cleared pending` | All cleared. If the network in use had a setting, the gadget reconnects as above; `@wifi_routes applied` follows |
+| `error storage` | Not read or not saved this time, and nothing was changed: send it again |
+| `error damaged` | The saved settings make no sense; see below |
 
 - The gateway must be on the same subnet as the gadget. If it isn't, the gadget uses the router's own gateway and DNS
   server, from DHCP.
 - If the gateway is on the subnet but doesn't answer, the gadget stays with it and shows a message. It doesn't switch to
   the main router.
 - "Gateway setting damaged" on the screen means the saved setting makes no sense. The gadget then won't join that network
-  (or any, if the whole list is damaged) rather than send your traffic the wrong way. Set the gateway again, or send `>wifi_routes=clear`, which removes the settings of every network.
+  (or any, if the whole list is damaged) rather than send your traffic the wrong way. Set the
+  gateway again. If that answers `error damaged`, the whole list is damaged, and the gadget won't write over it: send
+  `>wifi_routes=clear`, which removes the settings of every network, then set them again.
 
 This is only a LAN routing setting. It doesn't change the conditions for using Muse, so follow your local laws and Muse's
 terms.
@@ -317,7 +325,9 @@ Then follow [Flash](#flash) from step 2.
 
 ## Follow upstream
 
-`main` is a copy of upstream as of the last sync; all changes are in `waveshare-175c`. [SYNCING.md](SYNCING.md) describes how to sync.
+`main` is a plain copy of upstream's `main`, and can be newer than the upstream code in `waveshare-175c`, which holds all
+the changes. The upstream commit this build is based on is at the top of [CHANGES.md](CHANGES.md).
+[SYNCING.md](SYNCING.md) describes how to sync.
 
 ## License
 

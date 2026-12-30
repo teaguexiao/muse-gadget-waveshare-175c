@@ -35,7 +35,7 @@
 | 功能 | 说明 |
 |---|---|
 | Wi-Fi 和手机蓝牙自动选择 | 能通过 Wi-Fi 连上 Muse 时走 Wi-Fi；连不上、而配对过的手机连着蓝牙时，按键改走手机上的 Muse App（屏幕显示 “Via phone”） |
-| Wi-Fi 下用 Muse 原声念回复 | 留言的回复直接用 Muse 自己的声音念出来，屏幕同时显示字幕；取不到语音，或者念到一半断了，文字仍会完整显示 |
+| Wi-Fi 下用 Muse 原声念回复 | 留言的回复直接用 Muse 自己的声音念出来，屏幕同时显示字幕；取不到语音，或者念到一半断了，字幕会继续显示 |
 | 24 px 简体中文字幕 | Noto Sans SC 字体（与思源黑体同源），收录 GB2312 和《通用规范汉字表》一、二级的全部汉字，以及一部分人名用字 |
 | 布局不变 | 换成较大的中文字库后，角色和英文字幕仍在官方 Wi-Fi 版的位置 |
 | 按网络指定网关和 DNS | 让圆屏在某个 Wi-Fi 下走局域网里的另一台路由器，单独保存，重新配对也不丢 |
@@ -77,8 +77,8 @@
 
 - 重新配对、Reset pairing、忘记网络后，指定的网关仍然保留；
 - 手机设置优先，以及设置失败时的提示；
-- 已经录好的留言改送手机，以及手机可能只收到一部分时留下来；
-- 设置过程中或正在连接时更改网关，以及网关设置损坏时的处理；
+- 已经录好的留言改送手机，以及无法确认有没有送到时留在 **Unsent note**；
+- 手机设置过程中或正在连接时更改网关或代理，串口的回复，以及网关设置损坏或读不出来时的处理；
 - 朗读到一半断掉；
 - `>talk_first=phone`（手机优先）。
 
@@ -210,7 +210,8 @@ idf.py -B build-175c -p PORT monitor
 | Ready | 走 Wi-Fi |
 | Via phone | 走手机蓝牙，手机要配对过、连着蓝牙，并登录了 Muse App |
 
-**“MAY HAVE SENT - SEE SETTINGS”：** 一条留言正经手机送出时，手机断开了。先到 Muse App 里看看有没有收到。没有的话，
+**“MAY HAVE SENT - SEE SETTINGS”：** 一条留言经手机送出时，圆屏无法确认有没有送到：
+手机断开或重新连接了，或者 App 还没回应你就又按了说话键。先到 Muse App 里看看有没有收到。没有的话，
 打开 **Settings > Unsent note**，选 **Send again** 重发，或选 **Delete** 删除。圆屏不会自己重发。
 它只保留最近的一条，最多 30 分钟；重启，或者新留言需要空间时，也会清掉。
 
@@ -238,19 +239,23 @@ idf.py -B build-175c -p PORT monitor
 >wifi_route={"ssid":"MyWiFi","route":{"type":"off"}}
 ```
 
-`>wifi_routes` 列出全部，`>wifi_routes=clear` 一次清除全部（回复是 `@wifi_routes cleared`）。
+`>wifi_routes` 列出全部，`>wifi_routes=clear` 一次清除全部。
 
 | 回复 | 意思 |
 |---|---|
 | `@wifi_route saved next_join` | 已保存。圆屏现在没连这个网络，下次连上时生效 |
 | `@wifi_route saved pending` | 已保存，稍后生效：圆屏会重新连接；如果手机正在设置，会等设置完 |
-| `@wifi_route applied` | 已生效。后面带 `off_subnet` 表示网关不在这个网络里，所以没有使用 |
-| `@wifi_route error damaged` | 保存的设置读不懂，见下面 |
+| `@wifi_route applied` | 已在这个网络上生效。后面带 `off_subnet` 表示网关不在这个网络里，所以没有使用 |
+| `@wifi_routes cleared` | 已全部清除。圆屏现在没有连接任何网络 |
+| `@wifi_routes cleared pending` | 已全部清除。正在用的网络如果设过网关，会像上面那样重新连接，之后回复 `@wifi_routes applied` |
+| `error storage` | 这次没读到或没存上，原来的设置没有改动，再发一次 |
+| `error damaged` | 保存的设置读不懂，见下面 |
 
 - 网关必须和圆屏在同一个网段。不在的话，会改用路由器通过 DHCP 给的网关和 DNS。
 - 网关在同一网段但没有回应时，圆屏会一直用它，并在屏幕上提示，不会改走主路由。
 - 屏幕显示 “Gateway setting damaged”，说明保存的网关设置损坏了。为了不走错路，圆屏不会连接这个网络
-  （整个列表都坏了时，所有网络都不连）。重新设置一次网关，或者发 `>wifi_routes=clear` 清掉所有网络的设置。
+  （整个列表都坏了时，所有网络都不连）。重新设置一次网关。如果回复 `error damaged`，说明整个列表都坏了，圆屏不会覆盖它：
+  先发 `>wifi_routes=clear` 清掉所有网络的设置，再重新设置。
 
 这只是局域网路由设置，不改变 Muse 的使用条件，也请遵守当地法律和 Muse 的条款。
 
@@ -284,7 +289,8 @@ python -m esptool --chip esp32s3 -p PORT erase-flash
 
 ## 跟上游更新
 
-`main` 是最近一次同步时的上游代码，修改都在 `waveshare-175c`。同步步骤见 [SYNCING.md](SYNCING.md)（英文）。
+`main` 原样复制官方的 `main`，可能比 `waveshare-175c` 里合并到的官方版本新；修改都在 `waveshare-175c`。
+这份固件基于哪个官方提交，写在 [CHANGES.md](CHANGES.md) 开头。同步步骤见 [SYNCING.md](SYNCING.md)（英文）。
 
 ## 许可证
 
