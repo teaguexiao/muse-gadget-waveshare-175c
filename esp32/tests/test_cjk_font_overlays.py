@@ -1,4 +1,5 @@
 # Copyright (c) Meta Platforms, Inc. and affiliates.
+# Modified for muse-gadget-waveshare-175c by teaguexiao; see .github/CHANGES.md.
 #
 # Licensed under the Apache License, Version 2.0 (the "License");
 # you may not use this file except in compliance with the License.
@@ -32,10 +33,11 @@ except ImportError:
     kconfiglib = None
 
 ROOT = Path(__file__).resolve().parents[1]
-FONTS = ("MUSE_CJK_FONT", "MUSE_CJK_FONT_NOTO", "MUSE_CJK_FONT_NOTO_TC", "MUSE_CJK_FONT_24")
+FONTS = ("MUSE_CJK_FONT", "MUSE_CJK_FONT_NOTO", "MUSE_CJK_FONT_NOTO_TC", "MUSE_CJK_FONT_SC_24", "MUSE_CJK_FONT_24")
 # LVGL's options the fonts select.
 LVGL = ("LV_FONT_FMT_TXT_LARGE", "LV_USE_FONT_COMPRESSED")
 MOSAICO = "esp-mosaico"
+W175 = "waveshare-s3-175c"
 # Full-UI boards whose layouts aren't sized for 24 px captions: a 360 px round
 # panel, a 320x240 compact band and a 480 px square.
 OTHERS = ("waveshare-s3-185b", "espressif-box-3", "waveshare-s3-216")
@@ -59,7 +61,7 @@ class CjkFontOverlays(unittest.TestCase):
             self.assertIsNotNone(match, name)
             blocks.append(match.group())
         # The real stanzas; only what they depend on or select is stubbed.
-        boards = sorted({board_symbol(p) for p in (MOSAICO,) + OTHERS})
+        boards = sorted({board_symbol(p) for p in (MOSAICO, W175) + OTHERS})
         external = ("MUSE_ENABLED", "MUSE_UI_FREEINK") + LVGL + tuple(boards)
         text = 'mainmenu "CJK font overlays test"\n'
         text += "\n".join('config %s\n    bool "%s"\n' % (name, name) for name in external)
@@ -119,6 +121,13 @@ class CjkFontOverlays(unittest.TestCase):
                 fonts = ("MUSE_CJK_FONT", "MUSE_CJK_FONT_24") if profile == MOSAICO else ("MUSE_CJK_FONT",)
                 self.assertEqual(self.compose(profile, "muse-cjk", ask="CONFIG_MUSE_CJK_FONT_24=y\n"),
                                  self.built(*fonts))
+
+    def test_the_24_px_chinese_font_is_the_175cs_alone(self):
+        for profile in (W175, MOSAICO) + OTHERS:
+            with self.subTest(profile=profile):
+                fonts = ("MUSE_CJK_FONT", "MUSE_CJK_FONT_SC_24", "MUSE_CJK_FONT_24") if profile == W175 else ("MUSE_CJK_FONT",)
+                self.assertEqual(self.compose(profile, "muse-cjk-sc-24"), self.built(*fonts))
+        self.assertEqual(self.compose(W175, "muse-cjk", ask="CONFIG_MUSE_CJK_FONT_24=y\n"), self.built("MUSE_CJK_FONT"))
 
 
 if __name__ == "__main__":

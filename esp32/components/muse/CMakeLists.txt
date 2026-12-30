@@ -1,4 +1,5 @@
 # Copyright (c) Meta Platforms, Inc. and affiliates.
+# Modified for muse-gadget-waveshare-175c by teaguexiao; see .github/CHANGES.md.
 #
 # Licensed under the Apache License, Version 2.0 (the "License");
 # you may not use this file except in compliance with the License.
@@ -134,6 +135,8 @@ if(CONFIG_MUSE_ENABLED)
         list(APPEND srcs "fonts/muse_font_cjk_noto_16.c")   # captions' CJK fallback
     elseif(CONFIG_MUSE_CJK_FONT_NOTO_TC)
         list(APPEND srcs "fonts/muse_font_cjk_noto_tc_16.c")   # the same, Traditional Chinese
+    elseif(CONFIG_MUSE_CJK_FONT_SC_24)
+        list(APPEND srcs "fonts/muse_font_cjk_sc_24.c")   # 24 px Chinese caption font, by the same symbol
     elseif(CONFIG_MUSE_CJK_FONT_24)
         list(APPEND srcs "fonts/muse_font_cjk_24.c")   # 24 px Korean caption font
     elseif(CONFIG_MUSE_CJK_FONT)

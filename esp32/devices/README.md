@@ -1,5 +1,6 @@
 <!--
 Copyright (c) Meta Platforms, Inc. and affiliates.
+Modified for muse-gadget-waveshare-175c by teaguexiao; see .github/CHANGES.md.
 
 Licensed under the Apache License, Version 2.0 (the "License");
 you may not use this file except in compliance with the License.
@@ -1300,7 +1301,11 @@ draws anti-aliased Noto Sans SC instead, about 800 KB: kana and GB2312's
 hanzi, no Hangul. For Traditional Chinese,
 [`devices/sdkconfig.muse-cjk-noto-tc`](sdkconfig.muse-cjk-noto-tc) draws Noto
 Sans TC the same way, about 770 KB: Big5's frequently used hanzi, bopomofo and
-kana, no Hangul. On the ESP-Mosaico, `CONFIG_MUSE_CJK_FONT_24=y` with
+kana, no Hangul. On the Waveshare 1.75C, whose 16 px captions are 1.5 mm tall,
+[`devices/sdkconfig.muse-cjk-sc-24`](sdkconfig.muse-cjk-sc-24) draws captions,
+replies and options in Noto Sans SC at 24 px, letters and digits included,
+about 1.1 MB: GB2312, the rest of China's common standard characters and many
+that names use, no Traditional-only ones or Hangul. On the ESP-Mosaico, `CONFIG_MUSE_CJK_FONT_24=y` with
 Unifont's overlay draws Korean at 24 px in its place, about 1.5 MB with no
 ideographs ([ESP-Mosaico](#espressif-esp-mosaico-experimental)). The
 reTerminal Sticky builds with `tools/board.sh`, which

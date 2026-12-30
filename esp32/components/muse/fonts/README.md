@@ -1,5 +1,6 @@
 <!--
 Copyright (c) Meta Platforms, Inc. and affiliates.
+Modified for muse-gadget-waveshare-175c by teaguexiao; see .github/CHANGES.md.
 
 Licensed under the Apache License, Version 2.0 (the "License");
 you may not use this file except in compliance with the License.
@@ -117,9 +118,17 @@ make the line box much taller. About 1.5 MB of flash.
 KR Medium at the same noto-cjk commit, stops if the download's SHA-256 or
 lv_font_conv's line metrics change, and leaves the font as it was on failure.
 
+`muse_font_cjk_sc_24.c` is the Waveshare 1.75C's 24 px Chinese caption font
+(`CONFIG_MUSE_CJK_FONT_SC_24`, `devices/sdkconfig.muse-cjk-sc-24`): Noto Sans
+SC Medium 2.004 at 24 px, 2 bpp, in `muse_font_cjk_24.c`'s layout and under
+its symbol, which it's built in place of. ASCII, punctuation, kana, fullwidth
+forms, GB2312's hanzi, the rest of levels 1 and 2 of the Table of General
+Standard Chinese Characters and rarer ones names use; no Hangul, and Traditional-only hanzi show as boxes.
+`tools/muse/gen_cjk_sc_24_font.sh` regenerates it.
+
 Noto Sans SC, Noto Sans TC and Noto Sans KR are by Adobe and Google
 (https://github.com/notofonts/noto-cjk), licensed under the SIL Open Font
-License, version 1.1. The three Noto files here are conversions of unaltered
+License, version 1.1. The Noto files here are conversions of unaltered
 subsets of those fonts; they carry Adobe's copyright notice, and
 `LICENSE-noto-cjk.txt` has the license in full, as noto-cjk gives them.
 (`licenses/LICENSE-noto-sans-sc.txt`, for the OLIGHKER's

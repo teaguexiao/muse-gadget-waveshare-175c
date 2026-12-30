@@ -1,4 +1,5 @@
 # Copyright (c) Meta Platforms, Inc. and affiliates.
+# Modified for muse-gadget-waveshare-175c by teaguexiao; see .github/CHANGES.md.
 #
 # Licensed under the Apache License, Version 2.0 (the "License");
 # you may not use this file except in compliance with the License.
@@ -373,6 +374,31 @@ if(BUILD_TESTING AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_simulator.py
     add_test(NAME muse_korean_captions COMMAND muse_korean_captions_test)
     set_tests_properties(muse_korean_captions PROPERTIES
         ENVIRONMENT "SDL_VIDEODRIVER=dummy;SDL_AUDIODRIVER=dummy;MUSE_SIM_BOARD=mosaico" TIMEOUT 60)
+    # The Waveshare 1.75C's Chinese captions, at 16 px (Noto Sans SC under unscii-16) and 24 px
+    # (CONFIG_MUSE_CJK_FONT_SC_24): glyphs, pages and the circle's edge. OUT=DIR also saves the screens.
+    foreach(zh 16 24)
+        if(zh EQUAL 24)
+            set(zh_font muse_font_cjk_sc_24.c)
+            set(zh_defs CONFIG_MUSE_CJK_FONT_24=1 CONFIG_MUSE_CJK_FONT_SC_24=1)
+        else()
+            set(zh_font muse_font_cjk_noto_16.c)
+            set(zh_defs CONFIG_MUSE_CJK_FONT_NOTO=1)
+        endif()
+        add_executable(muse_chinese_captions_${zh}_test tests/chinese_captions_harness.c ${caption_sources}
+            "${MUSE_COMPONENT_DIR}/muse_chat_text.c" "${MUSE_COMPONENT_DIR}/fonts/${zh_font}")
+        target_include_directories(muse_chinese_captions_${zh}_test PRIVATE ${caption_includes})
+        target_link_libraries(muse_chinese_captions_${zh}_test PRIVATE ${caption_libraries})
+        target_compile_options(muse_chinese_captions_${zh}_test PRIVATE ${caption_compile_options})
+        target_compile_definitions(muse_chinese_captions_${zh}_test PRIVATE
+            CONFIG_MUSE_CJK_FONT=1 ${zh_defs} MUSE_SIM_CHAT_TEXT=1)
+        if(MUSE_SIM_SANITIZERS)
+            target_link_options(muse_chinese_captions_${zh}_test PRIVATE
+                -fsanitize=address,undefined -fno-omit-frame-pointer)
+        endif()
+        add_test(NAME muse_chinese_captions_${zh} COMMAND muse_chinese_captions_${zh}_test)
+        set_tests_properties(muse_chinese_captions_${zh} PROPERTIES
+            ENVIRONMENT "SDL_VIDEODRIVER=dummy;SDL_AUDIODRIVER=dummy;MUSE_SIM_BOARD=w175" TIMEOUT 60)
+    endforeach()
     # The StopWatch's rim hints at each Settings > Display > Rotation row, on the v1.0 home and the classic face.
     add_executable(muse_rim_hints_test tests/rim_hints_harness.c ${caption_sources})
     target_include_directories(muse_rim_hints_test PRIVATE ${caption_includes})
