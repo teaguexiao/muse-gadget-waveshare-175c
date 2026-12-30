@@ -631,6 +631,7 @@ typedef struct {
 
     /* ---- this connection ---- */
     bool connected;
+    uint32_t links;               /* connections since boot: which one this is */
     bool setup_changing;   /* mg_proto_proof_reset running: a sealed clear the old session took is dropped */
     uint16_t mtu;
     bool subs_caps_sent;         /* subtitle capabilities answered on this connection (resent if the MTU changes) */

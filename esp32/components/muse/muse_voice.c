@@ -3300,8 +3300,9 @@ static bool phone_room(void)
 /*
  * The oldest saved note, whole, to the phone's Muse app as a talk turn of its own; the reply comes from there. If none
  * of its audio went, it stays and goes again later. If only some did, or its end didn't, the app may have it: it's kept
- * for the person to decide (s_kept). It's dropped once the link took it whole and the app says it's thinking, or the
- * phone is still there PHONE_ANSWER_US later (an older app says nothing).
+ * for the person to decide (s_kept). It's dropped only once the link took it whole and, on that same connection, the app
+ * says it's thinking or PHONE_ANSWER_US has gone by (an older app says nothing). A press that ends the wait sooner, or
+ * a phone that left, even if one is back, leaves no telling: kept.
  */
 static void send_held_to_phone(void)
 {
@@ -3315,6 +3316,7 @@ static void send_held_to_phone(void)
     muse_state_set_own_turn(true);
     muse_state_set_mode(MUSE_MODE_THINKING);
     muse_state_set_caption("Sending through your phone");
+    uint32_t link = mg_voice_link();
     gesture_down();
     if (!mg_voice_begin(MG_ROUTE_BLE, false)) {
         gesture_up();
@@ -3348,11 +3350,18 @@ static void send_held_to_phone(void)
     if (whole && went == MG_DELIVERY_WHOLE) {
         face_show(FACE_THINKING);
         give_up = esp_timer_get_time() + PHONE_ANSWER_US;
-        while (mg_voice_client_linked() && !phone_turn_coming() && !press_waiting() && esp_timer_get_time() < give_up) {
+        for (;;) {
+            /* The answer first: with the link unchanged after it, it came on that one. */
+            bool sure = phone_turn_coming() || esp_timer_get_time() >= give_up;
+            bool same = link && mg_voice_link() == link;
+            if (!same || (!sure && press_waiting())) {
+                went = MG_DELIVERY_PART;
+                break;
+            }
+            if (sure) {
+                break;
+            }
             vTaskDelay(pdMS_TO_TICKS(10));
-        }
-        if (!mg_voice_client_linked() && !phone_turn_coming()) {
-            went = MG_DELIVERY_PART;   /* it left with the end of it maybe still in the air */
         }
     }
     if (!whole || went != MG_DELIVERY_WHOLE) {

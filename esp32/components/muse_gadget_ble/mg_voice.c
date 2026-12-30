@@ -322,6 +322,18 @@ bool mg_voice_client_reports_state(void)
     return r;
 }
 
+uint32_t mg_voice_link(void)
+{
+    if (!mg_active()) {
+        return 0;
+    }
+    mg_lock();
+    const mg_proto_t *p = mg_proto_get();
+    uint32_t link = p->connected ? p->links : 0;
+    mg_unlock();
+    return link;
+}
+
 bool mg_voice_client_linked(void)
 {
     if (!mg_active()) {

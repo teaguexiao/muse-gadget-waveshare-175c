@@ -869,6 +869,10 @@ static void test_capture_delivery(void)
             }
             CHECK(mg_proto_capture_delivery(&p) == (c == 4 ? MG_DELIVERY_PART : MG_DELIVERY_WHOLE));
         }
+        uint32_t link = p.links;
+        mg_proto_disconnect(&p);
+        mg_proto_connect(&p);
+        CHECK(p.links == link + 1);   /* another connection is another number */
         mg_proto_disconnect(&p);
         static const mg_delivery_t want[] = { MG_DELIVERY_NONE, MG_DELIVERY_PART, MG_DELIVERY_PART,
                                               MG_DELIVERY_WHOLE, MG_DELIVERY_PART, MG_DELIVERY_WHOLE };

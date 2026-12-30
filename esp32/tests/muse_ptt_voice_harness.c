@@ -879,6 +879,11 @@ mg_delivery_t mg_voice_delivery(void) { return delivery; }
 static bool link_stuck;
 bool mg_voice_room(void) { return !link_stuck; }
 static int64_t phone_leaves_us;
+/* At the nth look for the phone after a turn's end: what happens to it, or to the button, just before. */
+static int looks_left;
+static void (*at_look)(void);
+static uint32_t link_no = 1;
+static void looked(void) { if (mg_ends && looks_left && !--looks_left) at_look(); }
 /* What the client sees, in order: D button_down, U button_up, E the capture's end ([stop_mic]). */
 static char mg_order[32];
 static int mg_audio_fail_at;   /* the client stops the capture at this audio frame (0: never) */
@@ -1016,9 +1021,22 @@ bool mg_voice_playing(void) {
 }
 bool mg_voice_audible(void) { return audible_set ? client_audible : client_playing; }
 bool mg_voice_client_reports_state(void) { return true; }
+uint32_t mg_voice_link(void) {
+    looked();
+    if (phone_leaves_us && clock_us >= phone_leaves_us) client_ready = false;
+    return client_ready || client_linked ? link_no : 0;
+}
 bool mg_voice_client_linked(void) {
+    looked();
     if (phone_leaves_us && clock_us >= phone_leaves_us) client_ready = false;
     return client_ready || client_linked;
+}
+static void sent_press(void) { push(MUSE_PTT_DOWN); }
+static void sent_relink(void) { ++link_no; }
+static void sent_relink_thinks(void) { ++link_no; muse_voice_assistant_state(mg_assistant_state_thinking); }
+static void sent_thinks_then_press(void) {
+    muse_voice_assistant_state(mg_assistant_state_thinking);
+    looks_left=1; at_look=sent_press;   /* at the very next look */
 }
 static bool set_up = true;   /* a device token stored */
 bool muse_link_token_stored(void) { return set_up; }
@@ -1969,7 +1987,7 @@ int main(int argc,char **argv) {
     }
 #if CONFIG_MUSE_RESEND_NOTES
 #if CONFIG_MUSE_GADGET_BLE_AUDIO
-    if((scenario>=390 && scenario<=396) || (scenario>=900 && scenario<=902)) {
+    if((scenario>=390 && scenario<=396) || (scenario>=900 && scenario<=903)) {
         /* Wi-Fi first, the phone there too, and Wi-Fi not reaching Muse. */
         clock_us=1000000;
         route_policy=MG_POLICY_WIFI_FIRST; client_ready=true; ready=true; session_down=true; saved_to_phone=true;
@@ -2056,6 +2074,25 @@ int main(int argc,char **argv) {
             phone_leaves_us=clock_us+60*1000000LL;
             int64_t from=clock_us; TO_PHONE();
             assert(!s_held_count && !muse_voice_note_kept_s() && clock_us-from>=PHONE_ANSWER_US);
+        }
+        if(scenario==903) {
+            /* Before the app has said it's thinking: a press, another connection in this one's place, or one that is
+             * thinking already (of something else). None says the note arrived, so it's kept, not dropped. */
+            static void (*const ways[])(void)={sent_press, sent_relink, sent_relink_thinks};
+            for(int look=1;look<=3;look++) for(int i=0;i<3;i++) {
+                NOTE(); hold_rec(false); mg_ends=0;
+                looks_left=look; at_look=ways[i];
+                TO_PHONE();
+                assert(!looks_left && !s_held_count && muse_voice_note_kept_s()==5 && !strcmp(caption,KEPT_FOR_YOU));
+                assert(press_waiting()==(i==0));   /* the press is still there to be served */
+                muse_input_event_t e; while(xQueueReceive(&queue,&e,0)==pdTRUE) {}
+                muse_voice_note_kept_delete(); assert(!held_due());
+            }
+            /* It did say so, on the connection the note went on; the press after it changes nothing. */
+            NOTE(); hold_rec(false); mg_ends=0;
+            looks_left=2; at_look=sent_thinks_then_press;
+            TO_PHONE();
+            assert(!looks_left && !s_held_count && !muse_voice_note_kept_s() && press_waiting());
         }
         if(scenario==394) {
             /* Failed over Wi-Fi: to the phone only if Muse can't have it. */

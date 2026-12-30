@@ -163,6 +163,8 @@ bool mg_voice_client_reports_state(void);
 /* A client's BLE link is up, whether or not its session is ready or
  * push-to-talk is on. */
 bool mg_voice_client_linked(void);
+/* Which connection that is, a new number for each; 0: none. */
+uint32_t mg_voice_link(void);
 
 /*
  * Logs a face (or LED ring) change of a musegadgets turn as

@@ -1817,6 +1817,7 @@ void mg_proto_connect(mg_proto_t *p)
     p->out_bench_conn = false;   /* the Nordic UART's bench switch: never carried into a new connection */
     p->call.asked_here = false;  /* a pending start is asked again on this link (request_status) */
     p->connected = true;
+    p->links++;
 }
 
 void mg_proto_disconnect(mg_proto_t *p)
