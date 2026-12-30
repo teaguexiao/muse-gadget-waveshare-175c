@@ -8,10 +8,12 @@ Muse firmware for the round **Waveshare ESP32-S3-Touch-AMOLED-1.75C**, based on 
 > **This is a personal hobby project, not a Meta product.** It isn't affiliated with, endorsed by or supported by Meta
 > or Waveshare.
 
-> [!WARNING]
-> **The current code has not been run on a real board yet.** It merges newer upstream code and has only been compiled
-> and tested on a computer; what was tried on hardware is the version before that merge. Flashing carries risk:
-> **back up the original firmware before you flash for the first time.** See [Flash](#flash).
+> [!IMPORTANT]
+> **Back up the original firmware before you flash for the first time.** Flashing carries risk; see [Flash](#flash).
+>
+> The features below are already in use on the author's own 1.75C. This public copy was then merged with newer upstream
+> code and tidied up. The merged version compiles and passes its tests on a computer, but it hasn't been flashed to the
+> board again yet.
 
 [Changes from upstream](CHANGES.md) · [Syncing with upstream](SYNCING.md) · [Upstream README](../README.md)
 
@@ -57,12 +59,17 @@ Muse firmware for the round **Waveshare ESP32-S3-Touch-AMOLED-1.75C**, based on 
 
 ## Status
 
-**The current code has not been run on a real board yet.** It merges newer upstream code and leaves out changes that
-were only for local use. All that's confirmed is that it compiles, fits its partition and passes the related tests on a
-computer. That's also why there is no release tag yet. If you flash it, please open an issue and say how it went.
+The features here are already in use on the author's own 1.75C, with the version before the merge. This public copy has
+the same features. It was then merged with newer upstream code, changes that were only for local use were left out, and
+a few things were fixed in review. The merged version compiles, fits its partition and passes the related tests on a
+computer, but **it hasn't been flashed to the board again yet**, so there is no release tag for now. If you flash it,
+please open an issue and say how it went.
 
-Tried on one 1.75C, with the version before the merge:
+Used or tried on the author's 1.75C, with the version before the merge:
 
+- talking to Muse through the phone over Bluetooth, including with the phone locked;
+- talking to Muse after turning Wi-Fi off, and after turning it on again;
+- Chinese on the screen, and where Muse sits;
 - the Wi-Fi switch in Settings: 10 taps simulated by a program, each taking effect at once (not finger taps; for those,
   see [Everyday use](#everyday-use));
 - on Wi-Fi that can't reach Muse, a talk press going through the phone and getting a spoken reply;
@@ -71,7 +78,7 @@ Tried on one 1.75C, with the version before the merge:
 - 12 minutes of continuous use over Wi-Fi, with 19 voice notes and spoken replies, no gaps in the audio and no restarts;
 - replies shown as Chinese captions with the sound muted.
 
-Covered by tests on a computer only, not tried on hardware:
+Covered by tests on a computer only, not checked on hardware:
 
 - the chosen gateway surviving a new pairing, Reset pairing and forgetting the network;
 - phone setup coming first, and the messages when setup fails;

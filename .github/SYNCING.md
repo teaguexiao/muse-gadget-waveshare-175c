@@ -63,9 +63,10 @@ gitleaks git --log-opts="main..HEAD" .         # no tokens or other secrets came
 Clang on macOS gives a few warnings that gcc in CI doesn't, and some tests fail to compile because of them. Upstream's
 own code does the same, so run the test on `main` first to see whether we caused the failure.
 
-Then go through this list on a real board. **This step has not been done for the first public version.** If you have the
-board, you're welcome to run it and post the result in an issue or pull request. Back up the whole flash before you
-start (see [the README](README.md#flash)).
+Then go through this list on a real board. Back up the whole flash before you start (see
+[the README](README.md#flash)). The features are already in use on the author's own board, with the version before the
+latest upstream merge; **the merged version hasn't been flashed to it again yet**, so this list is still to be done for
+it. If you have the board, you're welcome to run it and post the result in an issue or pull request.
 
 1. After flashing, the gadget starts normally and keeps its pairing and gateway settings. A new board accepts a token
    and can be paired.
@@ -88,8 +89,8 @@ under "Status" in both READMEs.
 
 ## Tags
 
-Tag only commits that **passed the checks on a real board**. The first public version hasn't been run on one, so
-**there is no tag for now**; add one once somebody has gone through the list above:
+Tag only commits that **passed the checks on a real board**. The merged version hasn't been flashed to
+one yet, so **there is no tag for now**; add one once somebody has gone through the list above:
 
 ```sh
 git tag -a 175c-YYYYMMDD -m "upstream <commit>; checked on a real board"
