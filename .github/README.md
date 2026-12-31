@@ -11,9 +11,8 @@ Muse firmware for the round **Waveshare ESP32-S3-Touch-AMOLED-1.75C**, based on 
 > [!IMPORTANT]
 > **Back up the original firmware before you flash for the first time.** Flashing carries risk; see [Flash](#flash).
 >
-> The features below are already in use on the author's own 1.75C. This public copy has since taken in newer upstream
-> code and some fixes. It compiles and passes the tests chosen for what this project changes, but hasn't been flashed to
-> that board again yet.
+> The author's own 1.75C now runs this public code. Not everything has been tried on the board, though:
+> [Status](#status) says what has and what hasn't.
 
 [Changes from upstream](CHANGES.md) · [Syncing with upstream](SYNCING.md) · [Upstream README](../README.md)
 
@@ -45,6 +44,8 @@ Muse firmware for the round **Waveshare ESP32-S3-Touch-AMOLED-1.75C**, based on 
 | Phone setup comes first | Once the gadget asks you to confirm setup from the phone, background retries wait until it's done. If it fails, the screen shows a message, with the reason where it's known |
 | Wi-Fi switch | Changes on screen as soon as the tap lands; the connection itself may take a little longer to close |
 | Voice notes handed to the phone | A note that Wi-Fi couldn't deliver goes through the phone instead, unless Muse may already have it. If the phone drops out partway, the note is kept for you to decide |
+| Louder speaker | Speech is compressed for the small speaker, and full volume no longer clips. `>spk.dsp` adjusts it or turns it off; see [Everyday use](#everyday-use) |
+| No false errors after a Wi-Fi reply | With the phone connected as well, "Something went wrong" used to appear after a reply that had arrived over Wi-Fi. It no longer does, and a real error from the phone now says "Phone app error" |
 | Network diagnostics | The serial commands `>net.check` and `>net.renew` |
 
 [CHANGES.md](CHANGES.md) goes through it file by file.
@@ -61,15 +62,27 @@ Muse firmware for the round **Waveshare ESP32-S3-Touch-AMOLED-1.75C**, based on 
 
 ## Status
 
-The features here are already in use on the author's own 1.75C. The public code has since taken in newer upstream code
-and some fixes, and **hasn't been flashed to that board again yet**, so there's no release tag for now. Each push is
-built, and run through the tests chosen for this project, by [CI](https://github.com/teaguexiao/muse-gadget-waveshare-175c/actions/workflows/waveshare-175c.yml).
+The author's own 1.75C runs this public code: the firmware is commit `00afd496`, and only the test list and the
+documents have changed since. There's no release tag yet, because part of the
+[checklist for one](SYNCING.md#checks-after-merging) hasn't been done on the board. Each push is built, and run through the tests
+chosen for this project, by [CI](https://github.com/teaguexiao/muse-gadget-waveshare-175c/actions/workflows/waveshare-175c.yml).
 If you flash it, please open an issue and say how it went.
 
-Used or tried on the author's 1.75C, before that merge:
+Tested on the author's 1.75C with the public code. All but the last two were done just before the speaker was made
+louder, the only change to the firmware since:
 
-- talking to Muse through the phone over Bluetooth, including with the phone locked;
-- talking to Muse after turning Wi-Fi off, and after turning it on again;
+- 13 exchanges over Wi-Fi with the phone connected as well: every one got a reply, with no false error afterwards;
+- 10 exchanges through the phone with Wi-Fi off: all went to the phone and 9 were answered aloud. The test script cut
+  into the other one, which the app reported as an error;
+- with Wi-Fi off and no phone connected, a talk press records nothing;
+- more than 30 minutes of running without a restart;
+- pairing, Wi-Fi and the chosen gateway kept when changing from an earlier build of this project;
+- the louder speaker: about 4 dB more at full volume in a recording, and the author found it loud enough and normal to
+  listen to.
+
+Used or tried with earlier builds, and not repeated with the current one:
+
+- talking through the phone while it's locked;
 - on Wi-Fi that can't reach Muse, a talk press going through the phone and getting a spoken reply;
 - Chinese on the screen, including replies read as captions with the sound muted;
 - the avatar's position while idle, recording, sending and replying;
@@ -85,14 +98,17 @@ Tested on a computer only so far:
   it arrived;
 - changing the gateway or a proxy during setup from the phone or while connecting, the answers over serial, and gateway
   settings that are damaged or can't be read;
+- the words "Phone not connected" and "Open Muse app" on the screen;
 - speech that stops partway;
 - `>talk_first=phone` (phone first).
 
-Long-term stability and battery life haven't been measured.
+Not tested: high volume on battery power, long-term stability and battery life.
 
 ## Known limitations
 
 - No live calls over Wi-Fi.
+- The speaker is small. The volume processing makes it louder but can't add bass, and compressed speech sounds a little
+  less natural.
 - No over-the-air updates. Updates over Wi-Fi and Bluetooth are turned off so that official firmware doesn't replace
   your own build. You update by flashing over USB, and you have to merge upstream's security fixes yourself.
 - No Opus. Voice over Bluetooth uses SBC or LC3.
@@ -239,8 +255,11 @@ The top of the main screen shows which way your next message is expected to go:
 | Ready | Over Wi-Fi |
 | Via phone | Over Bluetooth through your phone, which has to be paired and connected, with the Muse app signed in |
 
-**With Wi-Fi turned off** in Settings, everything goes through the phone. If it isn't connected, a talk press says "Phone not
-connected" and records nothing.
+**With Wi-Fi turned off** in Settings, everything goes through the phone. A talk press
+records nothing if the phone can't take it, and the screen says why:
+
+- "Phone not connected": the phone isn't connected over Bluetooth.
+- "Open Muse app": the phone is connected, but the Muse app isn't ready. Open it, and check that you're signed in.
 
 **When something fails,** the words say which way it was going. "Phone app error" comes from the Muse app: the message went
 through the phone, so look there. "CAN'T REACH MUSE", "LOST CONNECTION TO MUSE" and "NO REPLY FROM MUSE" are about Wi-Fi.
@@ -291,6 +310,8 @@ Clear:
 
 - The gateway must be on the same subnet as the gadget. If it isn't, the gadget uses the router's own gateway and DNS
   server, from DHCP.
+- A new setting is also used as soon as the router next renews the gadget's address (DHCP), even if that comes before the
+  reconnection.
 - If the gateway is on the subnet but doesn't answer, the gadget stays with it and shows a message. It doesn't switch to
   the main router.
 - "Gateway setting damaged" on the screen means the saved setting makes no sense. The gadget then won't join that network

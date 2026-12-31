@@ -87,9 +87,8 @@ eight modules fail on upstream's own code too, only for want of what they need t
 and another board's FreeInk sources for the e-ink ones.
 
 Then go through this list on a real board. Back up the whole flash before you start (see
-[the README](README.md#flash)). The features are already in use on the author's own board; the current public version is
-still waiting for this round. If you have the board, you're welcome to run it and post the result in an issue or pull
-request.
+[the README](README.md#flash)). If you have the board, you're welcome to
+run it and post the result in an issue or pull request. [Tags](#tags) says what is still open for the current version.
 
 1. After flashing, the gadget starts normally and keeps its pairing and gateway settings. A new board accepts a token
    and can be paired.
@@ -116,8 +115,19 @@ board and what wasn't.
 
 ## Tags
 
-Tag only commits that **passed the checks on a real board**, so there is no tag for now. Name the exact commit that was
-tested:
+Tag only commits that **passed the checks above on a real board**. There is no tag yet. The author's board runs
+`00afd496`, and these are still to be done on it:
+
+- 2: watching that the captions keep up with the speech;
+- 3: turning Wi-Fi off with a finger (so far only taps simulated by a program), then talking through the phone;
+- 4: tapping a saved network in Settings;
+- 5: reading the Chinese captions with the sound muted, and Muse staying in place;
+- 6: listing the gateway with `>wifi_routes` (`>net.check` shows it in use);
+- 7: Wi-Fi that can't reach Muse, with a talk press going through the phone;
+- 8: walking away from the phone while a note is being sent;
+- 9: setting a gateway during setup from the phone.
+
+1 and 10 are done, except that no new board has been paired. When the rest is done, name the exact commit that was tested:
 
 ```sh
 git tag -a 175c-YYYYMMDD TESTED_COMMIT -m "upstream <commit>; checked on a real board"
