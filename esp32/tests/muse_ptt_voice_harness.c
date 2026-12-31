@@ -1102,13 +1102,14 @@ static mg_route_t route_press(mg_policy_t policy, bool client, bool wifi, bool q
 static int late_thinking;   /* the thinking face, once the reply over Wi-Fi is over */
 static void count_late_thinking(void) { late_thinking += mode==MUSE_MODE_THINKING && wifi_reply.over_us; }
 static int let_go_at;
+static bool phone_gone;
 static void lets_go(void) {
     if (frame!=let_go_at) return;
     push(MUSE_PTT_UP); muse_voice_talk_released();
     if (app_always) app_released();
 }
 static mg_route_t press_and_wait(bool wifi) {
-    route_policy=MG_POLICY_WIFI_FIRST; client_ready=true; ready=wifi;
+    route_policy=MG_POLICY_WIFI_FIRST; client_ready=!phone_gone; ready=wifi;
     frame=0; let_go_at=100; on_read=lets_go;
     post(MUSE_PTT_DOWN,false);
     terminate_after=1000; terminate_task=true;
@@ -3663,6 +3664,20 @@ int main(int argc,char **argv) {
             turn_of(TURN_PHONE); SAYS(mg_assistant_state_thinking, MUSE_MODE_THINKING); SAYS(mg_assistant_state_idle, MUSE_MODE_IDLE);
             SAYS(mg_assistant_state_error, MUSE_MODE_ERROR);
 #undef SAYS
+        }
+        if (scenario==919) {
+            /* Wi-Fi turned off by the person (still winding down): a press is the phone's, or says why not at once. */
+            wifi_off=true; app_on=false;
+            assert(press_and_wait(true)==MG_ROUTE_BLE && mg_ends==1 && !notes);
+            for (int i=0;i<3;i++) {   /* 2: with the clip queue on, as the Muse app sets it */
+                phone_gone=true; client_linked=i==1; queue_on=i==2;
+                assert(press_and_wait(i==0)==(i==2 ? MG_ROUTE_QUEUE : MG_ROUTE_WIFI) && !strcmp(caption, i==1 ? "Open Muse app" : "Phone not connected"));
+                assert(mode==MUSE_MODE_IDLE && !notes && !s_held_count && !s_rec && mg_ends==1 && !wifi_applies && gestures_down==1);
+            }
+            /* A note saved before that waits for the phone, never for the Wi-Fi going down. */
+            s_rec=calloc(MAX_FRAMES,sizeof(*s_rec)); s_rec_n=5*MUSE_AUDIO_RATE; ready=true; client_linked=queue_on=false; hold_rec(false);
+            assert(!held_due()); client_ready=true; assert(held_due() && held_for_phone());
+            client_ready=false; wifi_off=false; assert(held_due() && !held_for_phone());
         }
         free(s_pre); return 0;
     }

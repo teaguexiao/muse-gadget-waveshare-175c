@@ -1320,8 +1320,8 @@ int main(void)
     def test_the_phones_word_on_a_press_that_went_over_wifi_is_not_shown(self):
         # 910-913: replies over Wi-Fi of every length, the app's error 12.5 s after the release; 914, 917: a turn that
         # did go to the phone, and failed there, says so; 915: a press over the phone's answer; 916: an app that acts on
-        # presses; 918: what the app starts by itself.
-        for scenario in range(910, 919):
+        # presses; 918: what the app starts by itself; 919: Wi-Fi turned off.
+        for scenario in range(910, 920):
             with self.subTest(scenario=scenario):
                 self.run_case('voice', scenario, board=4, realtime=0, ble=1)
 

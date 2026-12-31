@@ -2390,7 +2390,7 @@ static bool held_due(void)
     }
     int64_t now = esp_timer_get_time();
     s_waiting = now - s_held[0].at_us < HELD_KEEP_US;
-    bool ready = muse_chat_ready();
+    bool ready = wifi_talks();
     if (ready && !was_ready) {
         s_next_send_us = 0;
         s_send_backoff_us = RETRY_MIN_US;
@@ -4168,6 +4168,15 @@ static void voice_task(void *arg)
             muse_input_clear_call_pending(s_press_mark);
             continue;
         }
+#if CONFIG_MUSE_GADGET_BLE_AUDIO && !CONFIG_MUSE_GADGET_BLE_STANDALONE
+        if ((route == MG_ROUTE_WIFI || route == MG_ROUTE_QUEUE) && !synthetic && !muse_settings_wifi_on() && muse_link_token_stored()) {
+            /* The person turned Wi-Fi off, so it's the phone now or nothing: nothing is recorded for later. */
+            pending_down = false;
+            muse_input_clear_call_pending(s_press_mark);
+            go_idle(mg_voice_client_linked() ? "Open Muse app" : "Phone not connected");
+            continue;
+        }
+#endif
         /* The hold contract for a press on an awake screen: a tap only
          * says how. A waking press passed the same threshold just above. The
          * StopWatch's Wi-Fi realtime call keeps its own start. */

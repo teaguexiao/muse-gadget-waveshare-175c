@@ -210,6 +210,8 @@ idf.py -B build-175c -p PORT monitor
 | Ready | 走 Wi-Fi |
 | Via phone | 走手机蓝牙，手机要配对过、连着蓝牙，并登录了 Muse App |
 
+**在设置里关掉 Wi-Fi 后，** 只走手机。手机没连上时，按说话键会直接显示 “Phone not connected”，不会录音。
+
 **出错时，** 看文字就知道走的是哪条路：“Phone app error” 是手机上的 Muse App 报的错，这条消息走的是手机，请到手机上看；
 “CAN'T REACH MUSE”“LOST CONNECTION TO MUSE”“NO REPLY FROM MUSE” 是 Wi-Fi 这边的问题。
 
