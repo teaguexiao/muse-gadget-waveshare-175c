@@ -210,6 +210,9 @@ idf.py -B build-175c -p PORT monitor
 | Ready | 走 Wi-Fi |
 | Via phone | 走手机蓝牙，手机要配对过、连着蓝牙，并登录了 Muse App |
 
+**出错时，** 看文字就知道走的是哪条路：“Phone app error” 是手机上的 Muse App 报的错，这条消息走的是手机，请到手机上看；
+“CAN'T REACH MUSE”“LOST CONNECTION TO MUSE”“NO REPLY FROM MUSE” 是 Wi-Fi 这边的问题。
+
 **“MAY HAVE SENT - SEE SETTINGS”：** 一条留言经手机送出时，圆屏无法确认有没有送到：
 手机断开或重新连接了，或者 App 还没回应你就又按了说话键。先到 Muse App 里看看有没有收到。没有的话，
 打开 **Settings > Unsent note**，选 **Send again** 重发，或选 **Delete** 删除。圆屏不会自己重发。

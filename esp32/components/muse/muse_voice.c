@@ -3012,8 +3012,38 @@ static face_t s_face;
 static int64_t s_face_until;
 static bool s_face_playing;
 
+/* Whose the last turn was. A press taken over Wi-Fi is none of the phone's, so what the app says then isn't of it. */
+enum { TURN_NONE, TURN_PHONE, TURN_WIFI };
+static atomic_int s_turn_of;
+static atomic_uint s_wifi_turn_s;   /* uptime at a Wi-Fi turn's press, then at its end */
+#define WIFI_TURN_TAIL_S 15         /* the app gives up on a press without audio 12.5 s after its release */
+
+static void turn_of(int whose)
+{
+    atomic_store(&s_wifi_turn_s, (unsigned)(esp_timer_get_time() / 1000000));
+    atomic_store(&s_turn_of, whose);
+}
+
+/* Whether the app's state is shown: of a turn that went to it, or a call, always. Of none of ours (it started something
+ * itself) too, but no error, which can only be of a turn; and nothing from a Wi-Fi turn's press until a while after it. */
+static bool state_is_shown(uint8_t state)
+{
+    int whose = atomic_load(&s_turn_of);
+    if (whose == TURN_PHONE || call_on()) {
+        return true;
+    }
+    unsigned since = (unsigned)(esp_timer_get_time() / 1000000) - atomic_load(&s_wifi_turn_s);
+    return state != mg_assistant_state_error &&
+           (whose == TURN_NONE || (!atomic_load(&s_wifi_turn) && since > WIFI_TURN_TAIL_S));
+}
+
+/* From the BLE task, as it comes: that's when it's known which turn it's of. */
 void muse_voice_assistant_state(uint8_t state)
 {
+    if (!state_is_shown(state)) {
+        ESP_LOGI(TAG, "assistant_state %u ignored: the last turn didn't go to the phone", state);
+        return;
+    }
     s_face_pending = state;
     muse_state_nudge();   /* wakes a resting voice task */
 }
@@ -3052,7 +3082,7 @@ static void face_show(face_t face)
         break;
     case FACE_ERROR:
         set_mode(MUSE_MODE_ERROR);
-        muse_state_set_caption("%s", "Something went wrong");
+        muse_state_set_caption("%s", "Phone app error");
         s_face_until = now + FACE_ERROR_US;
         break;
     default:
@@ -3150,6 +3180,14 @@ static bool postroll_cut_by_press(void)
     return false;
 }
 
+/* A press for a Wi-Fi turn that the phone hears of all the same: it acts on presses, a call is on, or it's still
+ * answering a turn of its own, which a new press ends (mgcommands.h, a barge-in). */
+static bool phone_hears_press(void)
+{
+    return mg_voice_client_takes_presses() || call_on() || s_face == FACE_THINKING || s_face == FACE_RESPONDING ||
+           mg_voice_playing();
+}
+
 static void mg_turn(mg_route_t route, bool from_client, bool barge_in, bool wake)
 {
     (void)wake;   /* a waking press passed the hold threshold too */
@@ -3173,6 +3211,9 @@ static void mg_turn(mg_route_t route, bool from_client, bool barge_in, bool wake
     if (!mg_voice_begin(route, from_client)) {
         go_idle(ble ? "Open Muse app" : "Couldn't record");
         return;
+    }
+    if (ble) {
+        turn_of(TURN_PHONE);
     }
     size_t n = 0;
     /* Capturing for the client (push-to-talk or its start_mic): the ring,
@@ -3323,6 +3364,7 @@ static void send_held_to_phone(void)
         phone_refused();
         return;
     }
+    turn_of(TURN_PHONE);
     size_t at = 0;
     while (at < h->frames) {
         size_t n = h->frames - at < MUSE_AUDIO_CHUNK ? h->frames - at : MUSE_AUDIO_CHUNK;
@@ -3809,6 +3851,11 @@ static void voice_task(void *arg)
     for (;;) {
         bool wake = false;
         AT("loop top");
+#if CONFIG_MUSE_GADGET_BLE_AUDIO
+        if (atomic_load(&s_wifi_turn) && atomic_load(&s_turn_of) == TURN_WIFI) {
+            turn_of(TURN_WIFI);   /* its end */
+        }
+#endif
         atomic_store(&s_wifi_turn, false);   /* each Wi-Fi turn below sets it until it's done */
         barge_resume();   /* a press decided without a turn (a tap, no route, a waking tap): the reply resumes */
         /* This press came from the wake word glue. One that interrupted a
@@ -4192,7 +4239,11 @@ static void voice_task(void *arg)
 #endif
         /* Held past the threshold: now a client hears the press, ahead of its
          * audio (a wake word turn has no press). */
-        if (!synthetic) {
+        bool phone_hears = !synthetic;
+#if CONFIG_MUSE_GADGET_BLE_AUDIO
+        phone_hears = phone_hears && (route != MG_ROUTE_WIFI || phone_hears_press());
+#endif
+        if (phone_hears) {
             gesture_down();
         }
         /* Push-to-talk holds the speaker: a client's playback stops
@@ -4213,6 +4264,7 @@ static void voice_task(void *arg)
             continue;
         }
         /* A Wi-Fi turn: it runs its own face from here. */
+        turn_of(TURN_WIFI);
         s_face = FACE_NONE;
         s_face_pending = -1;
 #endif

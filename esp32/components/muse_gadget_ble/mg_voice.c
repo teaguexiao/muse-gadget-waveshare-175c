@@ -170,6 +170,18 @@ bool mg_voice_gesture(bool down)
     return sent;
 }
 
+bool mg_voice_client_takes_presses(void)
+{
+    if (!mg_active()) {
+        return false;
+    }
+    mg_lock();
+    const mg_proto_t *p = mg_proto_get();
+    bool r = mg_proto_ready(p) && mg_proto_output_ok(p) && !mg_proto_ptt_enabled(p);
+    mg_unlock();
+    return r;
+}
+
 void mg_voice_set_minrise(uint8_t db)
 {
     s_minrise_db = db;

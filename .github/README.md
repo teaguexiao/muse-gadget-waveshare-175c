@@ -236,6 +236,9 @@ The top of the main screen shows which way your next message is expected to go:
 | Ready | Over Wi-Fi |
 | Via phone | Over Bluetooth through your phone, which has to be paired and connected, with the Muse app signed in |
 
+**When something fails,** the words say which way it was going. "Phone app error" comes from the Muse app: the message went
+through the phone, so look there. "CAN'T REACH MUSE", "LOST CONNECTION TO MUSE" and "NO REPLY FROM MUSE" are about Wi-Fi.
+
 **"MAY HAVE SENT - SEE SETTINGS":** a saved note was going through the phone, and the gadget can't tell whether it
 arrived: the phone dropped out or reconnected, or you pressed the talk button before the app had answered. Look in the
 Muse app first. If the note isn't there, open **Settings > Unsent note** and choose **Send again**, or **Delete**. The gadget never

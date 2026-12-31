@@ -1317,6 +1317,14 @@ int main(void)
             with self.subTest(scenario=scenario):
                 self.run_case('voice', scenario, board=4, realtime=0, ble=1)
 
+    def test_the_phones_word_on_a_press_that_went_over_wifi_is_not_shown(self):
+        # 910-913: replies over Wi-Fi of every length, the app's error 12.5 s after the release; 914, 917: a turn that
+        # did go to the phone, and failed there, says so; 915: a press over the phone's answer; 916: an app that acts on
+        # presses; 918: what the app starts by itself.
+        for scenario in range(910, 919):
+            with self.subTest(scenario=scenario):
+                self.run_case('voice', scenario, board=4, realtime=0, ble=1)
+
     def test_release_post_roll_to_the_phone(self):
         # A release keeps capturing ~200 ms, then
         # the last frame, then stop_mic; the ring is up through the post-roll

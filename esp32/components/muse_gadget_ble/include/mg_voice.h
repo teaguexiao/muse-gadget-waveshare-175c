@@ -69,6 +69,10 @@ bool mg_voice_wifi_first(void);
 /* Every press and release, whatever the route: an mg client that's ready
  * gets [gesture]. False if it didn't go. */
 bool mg_voice_gesture(bool down);
+/* The client acts on a press itself (push-to-talk off: it may ask for the mic with start_mic), so it hears of one that
+ * isn't its turn too. A client with push-to-talk on takes a press for a turn and waits for its audio: the Muse app calls
+ * it failed (assistant_state error) 12.5 s after a release that none came with. */
+bool mg_voice_client_takes_presses(void);
 
 /*
  * The bench guard: ptt.minrise=N on the consoles

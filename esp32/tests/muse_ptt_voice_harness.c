@@ -192,7 +192,8 @@ BaseType_t xQueueReceive(QueueHandle_t q, void *p, TickType_t t) {
     memmove(q->items,q->items+1,q->n*sizeof(q->items[0]));
     return pdTRUE;
 }
-int64_t esp_timer_get_time(void) { return clock_us; }
+static void (*on_clock)(void);   /* another task, as time passes */
+int64_t esp_timer_get_time(void) { if (on_clock) on_clock(); return clock_us; }
 void vTaskDelay(int ms) {
     clock_us += (int64_t)ms*1000;
     if (scenario==147 && !completion_press_injected && ring_count &&
@@ -233,8 +234,11 @@ void muse_state_set_progress(float v) {
         ring_times[ring_count++]=clock_us;
     }
 }
+static int phone_errors;   /* times the error face came up, and what it said */
+static char phone_error[sizeof(caption)];
 void muse_state_set_caption(const char *fmt,...) {
     va_list ap; va_start(ap,fmt); vsnprintf(caption,sizeof(caption),fmt,ap); va_end(ap);
+    if (mode==MUSE_MODE_ERROR && caption[0]) { ++phone_errors; snprintf(phone_error,sizeof(phone_error),"%s",caption); }
 }
 uint32_t muse_state_set_caption_owned(const char *fmt,...) {
     va_list ap; va_start(ap,fmt); vsnprintf(caption,sizeof(caption),fmt,ap); va_end(ap);
@@ -349,7 +353,7 @@ static bool toggle_records(void) { return scenario==164 || scenario==166; }
 /* 320-327: a toggled note and a power-off called off, through the voice task; each note's reply plays (below). */
 static bool toggle_off(void) { return scenario>=320 && scenario<=327; }
 static bool stop_at_note;
-static bool unit_note(void) { return (scenario>=167 && scenario<=169) || (scenario>=190 && scenario<=215) || scenario==217 || scenario==218 || scenario==380 || scenario==89 || scenario==92; }
+static bool unit_note(void) { return (scenario>=167 && scenario<=169) || (scenario>=190 && scenario<=215) || scenario==217 || scenario==218 || scenario==380 || scenario==89 || scenario==92 || (scenario>=910 && scenario<=919); }
 static bool (*turn_guard)(void);
 void muse_chat_turn_begin(void) {
     ++notes; note_begin_us=clock_us; last_fail=MUSE_CHAT_FAIL_NONE; turn_guard=NULL;
@@ -414,7 +418,19 @@ bool muse_chat_incoming(void) {
 /* One scripted way for chat_reply() to end, arriving after a long turn (142). */
 static muse_chat_ev_t chat_end = MUSE_CHAT_EV_NONE;
 static const char *chat_end_text = "";
+/* 910-919: Muse's reply over Wi-Fi, by the clock: its messages' audio, first_ms after the note's end, gap_ms apart. */
+static struct { int messages, first_ms, each_ms, gap_ms; int64_t from_us, over_us; } wifi_reply;
+static bool wifi_reply_plays(void) {
+    int64_t t=(clock_us-wifi_reply.from_us)/1000-wifi_reply.first_ms, each=wifi_reply.each_ms+wifi_reply.gap_ms;
+    return t>=0 && t/each<wifi_reply.messages && t%each<wifi_reply.each_ms;
+}
 muse_chat_ev_t muse_chat_turn_event(char *p,size_t n) {
+    if(wifi_reply.messages && turn_ends) {
+        if(!wifi_reply.from_us) { wifi_reply.from_us=clock_us; p[0]=0; return MUSE_CHAT_EV_SENT; }
+        int64_t all=wifi_reply.first_ms+wifi_reply.messages*(int64_t)(wifi_reply.each_ms+wifi_reply.gap_ms);
+        if(wifi_reply.over_us || clock_us-wifi_reply.from_us<all*1000) return MUSE_CHAT_EV_NONE;
+        wifi_reply.over_us=clock_us; p[0]=0; return MUSE_CHAT_EV_DONE;
+    }
     if(ev_script_at<ev_script_n && turn_ends>ev_script_gate) {
         const char *text=ev_script[ev_script_at].text;   /* never NULL; GCC without ASan can't tell */
         snprintf(p,n,"%s",text?text:"");
@@ -437,7 +453,11 @@ float muse_turn_progress(size_t played,int *message) {
     return fractions[reply_step < 7 ? reply_step : 6];
 }
 size_t muse_chat_turn_read(int16_t *p,size_t n,int ms) {
-    (void)ms;
+    if (wifi_reply.messages) {
+        if (!wifi_reply_plays()) { clock_us+=ms*1000LL; return 0; }
+        for(size_t i=0;i<n;i++) p[i]=100;
+        return n;
+    }
     if (scenario==92) {   /* the turn fails a few polls in, before Muse has the note */
         static int reads;
         if (++reads==3) { chat_end=MUSE_CHAT_EV_ERROR; chat_end_text="LOST CONNECTION TO MUSE"; }
@@ -890,7 +910,31 @@ static int mg_audio_fail_at;   /* the client stops the capture at this audio fra
 static void mg_order_add(char c) { size_t n = strlen(mg_order); if (n + 1 < sizeof(mg_order)) { mg_order[n] = c; mg_order[n + 1] = 0; } }
 static int mg_frames_at_up = -1;   /* audio frames the client had when button_up went */
 static int mg_turn_frames[4], mg_turn_post[4], mg_turn_end_read[4], mg_turn_first_read[4];   /* per turn (scenario 73) */
+/* The Muse app, as the logs have it: from a press it hears it waits for that turn's audio, says it's thinking at the
+ * release, and 12.5 s after a release that no audio came with, that the turn failed. app_always: it says so of a press it
+ * wasn't told of too (whatever makes it). With audio: it answers, or fails, 2 s after the turn's end. */
+static bool app_on, app_always, app_fails, takes_presses;
+static int app_ends;
+static int64_t app_error_us, app_answer_us;
+static void app_released(void) {
+    app_error_us=clock_us+12500000; app_answer_us=0;
+    muse_voice_assistant_state(mg_assistant_state_thinking);
+}
+static void app_runs(void) {
+    static bool in;
+    if (in) return;
+    in=true;
+    if (app_error_us && mg_ends>app_ends) { app_error_us=0; app_answer_us=clock_us+2000000; app_ends=mg_ends; }
+    if (app_error_us && clock_us>=app_error_us) { app_error_us=0; muse_voice_assistant_state(mg_assistant_state_error); }
+    if (app_answer_us && clock_us>=app_answer_us) {
+        app_answer_us=0;
+        muse_voice_assistant_state(app_fails ? mg_assistant_state_error : mg_assistant_state_done);
+    }
+    in=false;
+}
+bool mg_voice_client_takes_presses(void) { return takes_presses; }
 bool mg_voice_gesture(bool down) {
+    if (app_on && client_ready && !down) app_released();
     if (down) ++gestures_down; else { ++gestures_up; mg_frames_at_up = mg_frames; }
     mg_order_add(down ? 'D' : 'U');
     return client_ready;
@@ -1052,6 +1096,23 @@ static mg_route_t route_press(mg_policy_t policy, bool client, bool wifi, bool q
     terminate_task = true;
     if (!setjmp(finish)) voice_task(NULL);
     assert(!atomic_load(&s_call_pending));   /* no route leaves a call mark behind for the speaker button */
+    return mg_route_seen;
+}
+/* 910-916: a press held 2 s, then 16 s or more left to go by; it's let go through the input task's call. */
+static int late_thinking;   /* the thinking face, once the reply over Wi-Fi is over */
+static void count_late_thinking(void) { late_thinking += mode==MUSE_MODE_THINKING && wifi_reply.over_us; }
+static int let_go_at;
+static void lets_go(void) {
+    if (frame!=let_go_at) return;
+    push(MUSE_PTT_UP); muse_voice_talk_released();
+    if (app_always) app_released();
+}
+static mg_route_t press_and_wait(bool wifi) {
+    route_policy=MG_POLICY_WIFI_FIRST; client_ready=true; ready=wifi;
+    frame=0; let_go_at=100; on_read=lets_go;
+    post(MUSE_PTT_DOWN,false);
+    terminate_after=1000; terminate_task=true;
+    if (!setjmp(finish)) voice_task(NULL);
     return mg_route_seen;
 }
 #else
@@ -3534,6 +3595,78 @@ int main(int argc,char **argv) {
         }
         return 0;
     }
+#if CONFIG_MUSE_GADGET_BLE_AUDIO && CONFIG_MUSE_RESEND_NOTES
+    if (scenario>=910 && scenario<=919) {
+        /* Wi-Fi first with the phone connected too, and its app's assistant_state as it was logged. */
+        clock_us=1000000;
+        app_on=true; on_clock=app_runs; on_mode=count_late_thinking;
+        s_pre=calloc(PRE_CAP_CHUNKS,sizeof(*s_pre));
+        if (scenario<=913) {
+            /* A short reply (over before the app gives up), a long one, one of three messages; 913: an error comes
+             * though the app was told of no press. */
+            static const struct { int messages, each_ms, gap_ms; } replies[]={{1,6000,0},{1,40000,0},{3,9000,3000},{1,6000,0}};
+            wifi_reply.messages=replies[scenario-910].messages; wifi_reply.first_ms=3500;
+            wifi_reply.each_ms=replies[scenario-910].each_ms; wifi_reply.gap_ms=replies[scenario-910].gap_ms;
+            app_always=scenario==913;
+            assert(press_and_wait(true)==MG_ROUTE_WIFI);
+            assert(notes==1 && wifi_reply.over_us && clock_us>wifi_reply.over_us+13*1000000LL);
+            assert(!phone_errors && !late_thinking && mode==MUSE_MODE_IDLE);
+            assert(!gestures_down && !gestures_up && !app_error_us);
+        }
+        if (scenario==914) {
+            /* The turn went to the phone and failed there: said, and as the phone's. */
+            session_down=true; app_fails=true;
+            assert(press_and_wait(true)==MG_ROUTE_BLE && mg_ends==1 && gestures_down==1 && gestures_up==1);
+            assert(phone_errors==1 && !strcmp(phone_error,"Phone app error"));
+            /* The next one goes well. */
+            app_fails=false; assert(press_and_wait(true)==MG_ROUTE_BLE && phone_errors==1 && mode==MUSE_MODE_IDLE);
+        }
+        if (scenario==915) {
+            /* The phone still on its answer as Wi-Fi comes back: a press there ends that (it's told), and what the app
+             * makes of the press isn't shown. */
+            session_down=true; app_on=false;
+            assert(press_and_wait(true)==MG_ROUTE_BLE && s_face==FACE_THINKING);
+            session_down=false; app_on=true; app_ends=mg_ends;
+            wifi_reply.messages=1; wifi_reply.first_ms=3500; wifi_reply.each_ms=6000;
+            assert(press_and_wait(true)==MG_ROUTE_WIFI && gestures_down==2 && gestures_up==2);
+            assert(!phone_errors && !late_thinking && mode==MUSE_MODE_IDLE);
+        }
+        if (scenario==916) {
+            /* An app that acts on presses itself (push-to-talk off) hears of every one. */
+            app_on=false; takes_presses=true; wifi_reply.messages=1; wifi_reply.first_ms=500; wifi_reply.each_ms=1000;
+            assert(press_and_wait(true)==MG_ROUTE_WIFI && gestures_down==1 && gestures_up==1);
+        }
+        if (scenario==917) {
+            /* A note Wi-Fi couldn't take, then the phone's: its error is a real one. */
+            turn_of(TURN_WIFI); app_fails=true;
+            route_policy=MG_POLICY_WIFI_FIRST; client_ready=ready=session_down=saved_to_phone=true;
+            s_rec=calloc(MAX_FRAMES,sizeof(*s_rec)); s_rec_n=5*MUSE_AUDIO_RATE; hold_rec(false);
+            assert(held_due() && held_for_phone()); send_held_to_phone();
+            for (int i=0;i<300;i++) { clock_us+=20000; (void)esp_timer_get_time(); face_update(); }
+            assert(phone_errors==1 && !strcmp(phone_error,"Phone app error"));
+        }
+        if (scenario==918) {
+            /* What the app starts by itself shows, but no error of it; nothing from a Wi-Fi turn's press till 15 s after. */
+            app_on=false; mode=MUSE_MODE_IDLE;
+#define SAYS(st, m) do { muse_voice_assistant_state(st); face_update(); assert(mode==(m)); } while(0)
+            SAYS(mg_assistant_state_error, MUSE_MODE_IDLE);
+            SAYS(mg_assistant_state_thinking, MUSE_MODE_THINKING); SAYS(mg_assistant_state_responding, MUSE_MODE_SPEAKING);
+            SAYS(mg_assistant_state_done, MUSE_MODE_IDLE);
+            turn_of(TURN_WIFI); atomic_store(&s_wifi_turn,true); clock_us+=60*1000000LL;
+            SAYS(mg_assistant_state_thinking, MUSE_MODE_IDLE); SAYS(mg_assistant_state_responding, MUSE_MODE_IDLE);
+            turn_of(TURN_WIFI); atomic_store(&s_wifi_turn,false); clock_us+=15*1000000LL;
+            SAYS(mg_assistant_state_responding, MUSE_MODE_IDLE);
+            clock_us+=2*1000000LL;
+            SAYS(mg_assistant_state_responding, MUSE_MODE_SPEAKING); SAYS(mg_assistant_state_done, MUSE_MODE_IDLE);
+            SAYS(mg_assistant_state_error, MUSE_MODE_IDLE);
+            /* The phone's turn, its link lost and back before the app gives up on it. */
+            turn_of(TURN_PHONE); SAYS(mg_assistant_state_thinking, MUSE_MODE_THINKING); SAYS(mg_assistant_state_idle, MUSE_MODE_IDLE);
+            SAYS(mg_assistant_state_error, MUSE_MODE_ERROR);
+#undef SAYS
+        }
+        free(s_pre); return 0;
+    }
+#endif
 #if CONFIG_MUSE_GADGET_BLE_AUDIO
     if (scenario==51) {
         /* One reply stream per Live call (mgcommands.h): the face and the panel hold
