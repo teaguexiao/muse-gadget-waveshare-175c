@@ -1,5 +1,6 @@
 /*
  * Copyright (c) Meta Platforms, Inc. and affiliates.
+ * Modified for muse-gadget-waveshare-175c by teaguexiao; see .github/CHANGES.md.
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -258,6 +259,24 @@ static void display_pause(bool pause)
  * channels in the format muse_audio opens them in (16-bit stereo at 16 kHz),
  * so opening never reallocates their buffers.
  */
+#if !CONFIG_MUSE_BOARD_WAVESHARE_S3_175
+/*
+ * The 1.75C's built-in speaker. Measured with a microphone at a fixed place, test tones at -1 dBFS: the ES8311 adds
+ * 3.6 dB of its own to the volume's (hw_gain), so volume 100 used to clip in it (17-70 % distortion, and 1 dB quieter
+ * than volume 94), while up to about 0 dB the amplifier follows evenly. So volume 100 is +0.9 dB at the DAC, which the
+ * speech chain's -1 dBFS limiter keeps at full scale, and the chain makes speech denser instead (muse_spk_dsp.h):
+ * +4 dB on a loud clip, about +8 dB on speech as quiet as Muse's replies. 500 Hz: the speaker makes little below it.
+ * The chain lifts low volumes as well, so the curve is steeper than the usual 50 dB: volume 20 stays about where it was.
+ * There are no published limits for this speaker: no peak goes over what it was already given.
+ */
+#define SPK_VOL_TOP_DB (-2.7f)
+#define SPK_VOL_BOTTOM_DB (-62.0f)
+#define SPK_DSP_HPF_HZ 500.0f
+#define SPK_DSP_THR_DB (-32.0f)
+#define SPK_DSP_RATIO 5.0f
+#define SPK_DSP_MAKEUP_DB 24.0f
+#endif
+
 static esp_err_t audio_init(esp_codec_dev_handle_t *spk, esp_codec_dev_handle_t *mic)
 {
     i2s_chan_handle_t tx, rx;
@@ -312,6 +331,16 @@ static esp_err_t audio_init(esp_codec_dev_handle_t *spk, esp_codec_dev_handle_t 
     esp_codec_dev_cfg_t in_cfg = { .dev_type = ESP_CODEC_DEV_TYPE_IN, .codec_if = adc, .data_if = data_if };
     *spk = esp_codec_dev_new(&out_cfg);
     *mic = esp_codec_dev_new(&in_cfg);
+#if !CONFIG_MUSE_BOARD_WAVESHARE_S3_175
+    if (*spk) {
+        esp_codec_dev_vol_map_t map[2] = { { .vol = 0, .db_value = SPK_VOL_BOTTOM_DB },
+                                           { .vol = 100, .db_value = SPK_VOL_TOP_DB } };
+        esp_codec_dev_vol_curve_t curve = { .vol_map = map, .count = 2 };
+        if (esp_codec_dev_set_vol_curve(*spk, &curve) != ESP_CODEC_DEV_OK) {
+            ESP_LOGW(TAG, "speaker volume curve failed");
+        }
+    }
+#endif
     return *spk && *mic ? ESP_OK : ESP_FAIL;
 }
 
@@ -402,6 +431,11 @@ static const muse_board_t s_board = {
     .panel_writes = muse_lcd_bands_writes,
     .panel_stack_free = muse_lcd_bands_stack_free,
     .audio_init = audio_init,
+#if !CONFIG_MUSE_BOARD_WAVESHARE_S3_175
+    .speaker_speech_chain = true,   /* replies & sounds through muse_spk_dsp (SPK_VOL_TOP_DB above) */
+    .speaker_dsp_hpf_hz = SPK_DSP_HPF_HZ,
+    .speaker_dsp_comp = { SPK_DSP_THR_DB, SPK_DSP_RATIO, SPK_DSP_MAKEUP_DB },
+#endif
     .i2s_dma_desc = MUSE_AUDIO_DMA_LIVE_DESC,   /* the channels as audio_init makes them */
     .i2s_dma_frames = MUSE_AUDIO_DMA_LIVE_FRAMES,
     .i2s_ready_at_init = true,   /* audio_init: 16-bit stereo, the DMA sizes above, as muse_audio opens */

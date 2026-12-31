@@ -219,7 +219,22 @@ Once the pairing prompt is up, token maintenance, lookups and reconnects don't s
 
 </details>
 
-## 7. The combined 1.75C configuration, documentation and CI
+## 7. A louder speaker on the 1.75C
+
+The speech chain upstream has for small speakers (`muse_spk_dsp`) is on for the 1.75C, with values measured on it, and volume 100 no longer clips in the DAC. Spoken replies over Wi-Fi and Bluetooth and the gadget's own sounds are louder at the top of the scale; low settings stay about as they were. `>spk.dsp=` changes or turns it off, and is kept.
+
+<details><summary>Changed files (6)</summary>
+
+- `esp32/components/muse/boards/board_waveshare_s3_175c.c`
+- `esp32/components/muse/muse_audio.c`
+- `esp32/components/muse/muse_board.h`
+- `esp32/components/muse/muse_spk_dsp.c`
+- `esp32/components/muse/muse_spk_dsp.h`
+- `esp32/tests/test_muse_spk_dsp.py`
+
+</details>
+
+## 8. The combined 1.75C configuration, documentation and CI
 
 The configuration is in `.github/175c/build.sh`.
 

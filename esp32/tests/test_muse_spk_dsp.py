@@ -1,4 +1,5 @@
 # Copyright (c) Meta Platforms, Inc. and affiliates.
+# Modified for muse-gadget-waveshare-175c by teaguexiao; see .github/CHANGES.md.
 #
 # Licensed under the Apache License, Version 2.0 (the "License");
 # you may not use this file except in compliance with the License.
@@ -150,6 +151,57 @@ class SpkDsp(unittest.TestCase):
         dac_db = 20 * math.log10(worst / 32768) + vol[100][2]
         self.assertLessEqual(dac_db, -8.5 + 0.001)
 
+    def test_waveshare_175c_louder_at_the_top_and_as_before_below(self):
+        board = (MUSE / 'boards/board_waveshare_s3_175c.c').read_text()
+        d = {k: float(re.search(rf'#define SPK_{k} \(?(-?[\d.]+)f\)?', board).group(1))
+             for k in ('VOL_TOP_DB', 'VOL_BOTTOM_DB', 'DSP_HPF_HZ', 'DSP_THR_DB', 'DSP_RATIO', 'DSP_MAKEUP_DB')}
+        hw = 20 * math.log10(5.0 / 3.3)   # .hw_gain's 5.0 and 3.3 V: what the ES8311 driver adds
+        self.assertIn('.hw_gain = { .pa_voltage = 5.0, .codec_dac_voltage = 3.3 }', board)
+        self.assertLessEqual(d['VOL_TOP_DB'] + hw - 1.0, 0.0)   # the limiter's -1 dBFS never clips in the DAC
+        driver = """
+#include <math.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include "muse_spk_dsp.h"
+/* Speech-like: 200 ms syllables of noise around 1 kHz, at the level given; the change in RMS and the peak. */
+int main(int argc, char **argv) {
+    muse_spk_dsp_cfg_t c; muse_spk_dsp_defaults(&c);
+    c.hpf_hz = (float)atof(argv[1]); c.thr_db = (float)atof(argv[2]);
+    c.ratio = (float)atof(argv[3]); c.makeup_db = (float)atof(argv[4]);
+    double level = pow(10, atof(argv[5]) / 20), in = 0, out = 0, peak = 0, y1 = 0, y2 = 0;
+    static muse_spk_dsp_t d; muse_spk_dsp_init(&d, &c, 16000);
+    srand(1);
+    for (int i = 0; i < 16000 * 5 && argc == 6; i++) {
+        double y = 1.72 * y1 - 0.9 * y2 + (rand() / (double)RAND_MAX - .5) * .62; y2 = y1; y1 = y;
+        double v = y * level * pow(sin(M_PI * (i % 3200) / 3200.0), 2) * 1.6;
+        int16_t s = (int16_t)(32767 * (v > 1 ? 1 : v < -1 ? -1 : v));
+        in += (double)s * s;
+        muse_spk_dsp_process(&d, &s, 1);
+        out += (double)s * s; peak = fabs(s) > peak ? fabs(s) : peak;
+    }
+    printf("%f %f %f", 10 * log10(in / 80000) - 90.3, 10 * log10(out / in), 20 * log10(peak / 32768));
+    return 0;
+}
+"""
+        with tempfile.TemporaryDirectory() as tmp:
+            src, exe = Path(tmp) / 'd.c', Path(tmp) / 'd'
+            src.write_text(driver)
+            subprocess.run([*shlex.split(os.environ.get('CC', 'cc')), '-std=gnu11', '-O2', '-I', str(MUSE), str(src),
+                            str(MUSE / 'muse_spk_dsp.c'), '-lm', '-o', str(exe)], check=True)
+            for rms in (-20, -26):
+                level, gain, peak = map(float, subprocess.run(
+                    [str(exe), *(str(d['DSP_' + k]) for k in ('HPF_HZ', 'THR_DB', 'RATIO', 'MAKEUP_DB')), str(rms)],
+                    capture_output=True, text=True, check=True).stdout.split())
+                self.assertAlmostEqual(level, rms, delta=2)
+                self.assertLessEqual(peak, -1.0 + 0.01)
+                for v in range(1, 101):
+                    was = -50 * (1 - v / 100)
+                    now = d['VOL_BOTTOM_DB'] + (d['VOL_TOP_DB'] - d['VOL_BOTTOM_DB']) * v / 100 + gain
+                    if v <= 30:
+                        self.assertLess(abs(now - was), 4.5, (rms, v))   # a quiet setting stays quiet
+                    if v == 100:
+                        self.assertGreater(now - was, 3.5, rms)
+
     def test_board_default_hpf_and_nvs_load(self):
         board = (MUSE / 'boards/board_opengnd_sku01.c').read_text()
         hpf = float(re.search(r'#define\s+SPK_DSP_HPF_HZ\s+([\d.]+)f', board).group(1))
@@ -225,6 +277,7 @@ int main(int argc, char **argv) {
         g_has_blob = 1;
     }
     if (board_hpf > 0.0f) muse_spk_dsp_set_default_hpf(board_hpf);
+    if (argc == 7) muse_spk_dsp_set_default_comp((float)atof(argv[4]), (float)atof(argv[5]), (float)atof(argv[6]));
     muse_spk_dsp_cfg_t cfg;
     bool on = false;
     muse_spk_dsp_config(&cfg, &on, NULL);
@@ -243,8 +296,8 @@ int main(int argc, char **argv) {
                             '-I', str(td), '-I', str(MUSE),
                             str(td / 'driver.c'), str(MUSE / 'muse_spk_dsp.c'), '-lm',
                             '-o', str(exe)], check=True)
-            def run_case(board_hpf, open_err, hex_blob):
-                return subprocess.run([str(exe), str(board_hpf), str(open_err), hex_blob],
+            def run_case(board_hpf, open_err, hex_blob, *comp):
+                return subprocess.run([str(exe), str(board_hpf), str(open_err), hex_blob, *map(str, comp)],
                                       capture_output=True, text=True, check=True).stdout.strip()
             # 1. No NVS record: uses 400 Hz board default and writes nothing
             self.assertEqual(run_case(400, 0, 'none'),
@@ -260,6 +313,13 @@ int main(int argc, char **argv) {
             # 4. Failed first nvs_open (ESP_ERR_NO_MEM = 0x101): uses 400 Hz and leaves saved record untouched
             self.assertEqual(run_case(400, 0x101, saved_v1),
                              'hpf=400.0 thr=-30.0 ratio=4.0 makeup=20.0 on=1 writes=0 saved_len=20')
+            # The board's compressor too (the 1.75C): the default until something's saved; out of range, not taken
+            self.assertEqual(run_case(500, 0, 'none', -32, 5, 24),
+                             'hpf=500.0 thr=-32.0 ratio=5.0 makeup=24.0 on=1 writes=0 saved_len=0')
+            self.assertEqual(run_case(500, 0, saved_v1, -32, 5, 24),
+                             'hpf=500.0 thr=-24.0 ratio=3.0 makeup=12.0 on=0 writes=0 saved_len=20')
+            self.assertEqual(run_case(500, 0, 'none', -32, 0, 24),
+                             'hpf=500.0 thr=-30.0 ratio=4.0 makeup=20.0 on=1 writes=0 saved_len=0')
             # 5. Board without override (0): stays at 700 Hz default
             self.assertEqual(run_case(0, 0, 'none'),
                              'hpf=700.0 thr=-30.0 ratio=4.0 makeup=20.0 on=1 writes=0 saved_len=0')

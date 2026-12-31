@@ -1,5 +1,6 @@
 /*
  * Copyright (c) Meta Platforms, Inc. and affiliates.
+ * Modified for muse-gadget-waveshare-175c by teaguexiao; see .github/CHANGES.md.
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -143,6 +144,8 @@ typedef struct {
      * 0 uses muse_spk_dsp_defaults()'s 700 Hz). Applied before NVS loads and
      * never persisted at boot, so a saved >spk.dsp record still wins. */
     float speaker_dsp_hpf_hz;
+    /* The same for its compressor: threshold (dBFS), ratio and makeup (dB); ratio 0 leaves the defaults. */
+    struct { float thr_db, ratio, makeup_db; } speaker_dsp_comp;
     int avatar_px;          /* optional avatar canvas size; 0 uses the UI default */
 
     /* Power rails, buses, expanders. Runs first. */

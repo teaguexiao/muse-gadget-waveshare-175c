@@ -1,5 +1,6 @@
 /*
  * Copyright (c) Meta Platforms, Inc. and affiliates.
+ * Modified for muse-gadget-waveshare-175c by teaguexiao; see .github/CHANGES.md.
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -290,6 +291,7 @@ static muse_spk_dsp_cfg_t s_cfg;
 static volatile bool s_cfg_init, s_enabled = true;
 static uint32_t s_gen = 2;
 static float s_default_hpf_hz;
+static float s_default_thr_db, s_default_ratio, s_default_makeup_db;   /* ratio 0: none given */
 #ifdef ESP_PLATFORM
 static portMUX_TYPE s_cfg_mux = portMUX_INITIALIZER_UNLOCKED;
 #define CFG_LOCK() portENTER_CRITICAL(&s_cfg_mux)
@@ -401,6 +403,17 @@ void muse_spk_dsp_set_default_hpf(float hpf_hz)
     }
 }
 
+void muse_spk_dsp_set_default_comp(float thr_db, float ratio, float makeup_db)
+{
+    if (muse_spk_dsp_settings_ok(0, thr_db, ratio, makeup_db)) {
+        CFG_LOCK();
+        s_default_thr_db = thr_db;
+        s_default_ratio = ratio;
+        s_default_makeup_db = makeup_db;
+        CFG_UNLOCK();
+    }
+}
+
 static void cfg_ready(void)
 {
     if (!s_cfg_init) {
@@ -409,6 +422,11 @@ static void cfg_ready(void)
         muse_spk_dsp_defaults(&c);
         if (s_default_hpf_hz > 0.0f) {
             c.hpf_hz = s_default_hpf_hz;
+        }
+        if (s_default_ratio > 0.0f) {
+            c.thr_db = s_default_thr_db;
+            c.ratio = s_default_ratio;
+            c.makeup_db = s_default_makeup_db;
         }
         load(&c, &on);   /* outside the lock: NVS */
         CFG_LOCK();

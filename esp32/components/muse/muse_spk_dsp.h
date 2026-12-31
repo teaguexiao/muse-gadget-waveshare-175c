@@ -1,5 +1,6 @@
 /*
  * Copyright (c) Meta Platforms, Inc. and affiliates.
+ * Modified for muse-gadget-waveshare-175c by teaguexiao; see .github/CHANGES.md.
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -115,6 +116,8 @@ void muse_spk_dsp_config(muse_spk_dsp_cfg_t *out, bool *enabled, uint32_t *gen);
 /* Board-specific in-memory default HPF (Hz; 50..4000), applied before NVS loads
  * and never persisted at boot (so saved >spk.dsp settings still win). */
 void muse_spk_dsp_set_default_hpf(float hpf_hz);
+/* The board's compressor in place of the default one, likewise. */
+void muse_spk_dsp_set_default_comp(float thr_db, float ratio, float makeup_db);
 /* The >spk.dsp values' ranges: HPF 0 (none) or 50..4000 Hz, THR -60..0 dBFS, RATIO 1..20, MAKEUP 0..30 dB. */
 bool muse_spk_dsp_settings_ok(float hpf_hz, float thr_db, float ratio, float makeup_db);
 void muse_spk_dsp_set(const muse_spk_dsp_cfg_t *c);

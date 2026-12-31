@@ -1,5 +1,6 @@
 /*
  * Copyright (c) Meta Platforms, Inc. and affiliates.
+ * Modified for muse-gadget-waveshare-175c by teaguexiao; see .github/CHANGES.md.
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -243,6 +244,10 @@ static void speech_chain_init(void)
     bool on;
     if (muse_board->speaker_dsp_hpf_hz > 0.0f) {
         muse_spk_dsp_set_default_hpf(muse_board->speaker_dsp_hpf_hz);
+    }
+    if (muse_board->speaker_dsp_comp.ratio > 0.0f) {
+        muse_spk_dsp_set_default_comp(muse_board->speaker_dsp_comp.thr_db, muse_board->speaker_dsp_comp.ratio,
+                                      muse_board->speaker_dsp_comp.makeup_db);
     }
     muse_spk_dsp_config(NULL, &on, NULL);
     ESP_LOGI(TAG, "speaker speech chain %s%s", on ? "on" : "off (>spk.dsp)",

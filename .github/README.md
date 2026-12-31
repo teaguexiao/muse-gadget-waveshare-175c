@@ -224,6 +224,9 @@ If you change the SDK token on a paired gadget, use Reset pairing in Settings an
   and holding it for 1.5 seconds powers the gadget off.
 - **Change screens:** swipe left or right to move between the latest reply, the main screen and Settings.
 - **Volume:** drag up or down on Muse. Dragging to zero mutes the sound, and replies then appear as captions.
+  The speaker is small, so speech is compressed to make it louder. To adjust that, send `>spk.dsp=500,-32,5,24` over
+  serial: high-pass in Hz, threshold in dB, ratio, and gain in dB. Those are the built-in values; a lower gain sounds more
+  natural but quieter. `>spk.dsp=off` turns it off, `>spk.dsp=on` turns it on again, and it's remembered.
 - **The Wi-Fi switch in Settings:** its touch area is fairly small, so a finger sometimes needs a few tries. Aim for the
   switch itself.
 
